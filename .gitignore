@@ -1,0 +1,90 @@
+# ==============================================================================
+# AutoClip Studio - Git Ignore Rules
+# ==============================================================================
+
+# Python Bytecode & Cache
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# Virtual Environments (Astral uv, venv, conda)
+.venv/
+env/
+venv/
+ENV/
+env.bak/
+venv.bak/
+
+# Packaging & Distribution
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Testing & Linting
+.pytest_cache/
+.coverage
+.coverage.*
+nosetests.xml
+coverage.xml
+*.cover
+*.py,cover
+.hypothesis/
+.mypy_cache/
+.ruff_cache/
+
+# Media & Video Processing Artifacts
+output/*
+!output/.gitkeep
+temp/*
+!temp/.gitkeep
+autoclip/temp/
+
+# Large multimedia & partial download files
+*.mp4
+*.webm
+*.mkv
+*.mov
+*.avi
+*.part
+*.ytdl
+*.aria2
+*.ass
+*.srt
+*.vtt
+*.json3
+
+# Environment Variables & Secrets
+.env
+.env.local
+.env.*.local
+*.local
+!.env.example
+
+# Operating System & IDE
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/
+*.sublime-project
+*.sublime-workspace
+*.swp
+*.swo
+*~
+
+# Log files
+*.log

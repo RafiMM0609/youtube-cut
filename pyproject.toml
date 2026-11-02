@@ -1,0 +1,27 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "autoclip-studio"
+version = "1.0.0"
+description = "Enterprise YouTube Highlight & Automated Vertical Video Clipping Engine"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "yt-dlp>=2026.10.0",
+    "pydantic>=2.8.0",
+    "rich>=13.7.0",
+    "requests>=2.31.0",
+]
+
+[project.scripts]
+autoclip = "autoclip.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0.0",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["autoclip"]

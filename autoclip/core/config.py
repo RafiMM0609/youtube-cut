@@ -1,0 +1,92 @@
+"""Centralized application configuration and environment settings."""
+
+import os
+from functools import lru_cache
+from pathlib import Path
+from typing import List
+from pydantic import BaseModel, Field
+
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
+
+
+class Settings(BaseModel):
+    """Centralized enterprise configuration system.
+
+    Reads configuration from environment variables (prefixed with AUTOCLIP_)
+    or falls back to production defaults.
+    """
+
+    # General Application Info
+    app_name: str = Field(
+        default_factory=lambda: os.getenv("AUTOCLIP_APP_NAME", "AutoClip Studio Enterprise")
+    )
+    app_env: str = Field(
+        default_factory=lambda: os.getenv("AUTOCLIP_ENV", "production")
+    )
+    log_level: str = Field(
+        default_factory=lambda: os.getenv("AUTOCLIP_LOG_LEVEL", "INFO")
+    )
+
+    # Processing Limits
+    max_video_duration_seconds: int = Field(
+        default_factory=lambda: int(os.getenv("AUTOCLIP_MAX_DURATION", "14400"))
+    )
+
+    # File System Paths
+    base_dir: Path = Field(
+        default_factory=lambda: Path(os.getenv("AUTOCLIP_BASE_DIR", str(Path.cwd())))
+    )
+    output_dir: Path = Field(
+        default_factory=lambda: Path(os.getenv("AUTOCLIP_OUTPUT_DIR", "./output"))
+    )
+    temp_dir: Path = Field(
+        default_factory=lambda: Path(os.getenv("AUTOCLIP_TEMP_DIR", "./temp"))
+    )
+
+    # YouTube Extractor & Network Defaults
+    youtube_player_clients: List[str] = Field(
+        default=["android", "ios", "web"]
+    )
+    request_timeout: int = Field(default=10)
+    user_agent: str = Field(
+        default="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+    )
+    default_sub_lang: str = Field(
+        default_factory=lambda: os.getenv("AUTOCLIP_DEFAULT_SUB_LANG", "id")
+    )
+    fallback_sub_lang: str = Field(
+        default_factory=lambda: os.getenv("AUTOCLIP_FALLBACK_SUB_LANG", "en")
+    )
+
+    # Video Rendering & FFmpeg Defaults
+    default_aspect_ratio: str = "9:16"
+    default_render_mode: str = "blur_background"
+    default_min_duration: float = 25.0
+    default_max_duration: float = 60.0
+    default_top_clips: int = 3
+    video_bitrate: str = "6000k"
+    audio_bitrate: str = "192k"
+    ffmpeg_preset: str = "fast"
+    loudnorm_target_i: float = -16.0
+    loudnorm_target_tp: float = -1.5
+    loudnorm_target_lra: float = 11.0
+
+    def ensure_directories(self) -> None:
+        """Ensures that required runtime directories exist on disk."""
+        self.output_dir.mkdir(parents=True, exist_ok=True)
+        self.temp_dir.mkdir(parents=True, exist_ok=True)
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    """Returns singleton instance of application Settings."""
+    s = Settings()
+    s.ensure_directories()
+    return s
+
+
+settings = get_settings()

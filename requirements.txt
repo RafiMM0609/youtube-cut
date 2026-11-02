@@ -1,0 +1,5 @@
+yt-dlp>=2026.10.0
+pydantic>=2.8.0
+rich>=13.7.0
+requests>=2.31.0
+pytest>=8.0.0
