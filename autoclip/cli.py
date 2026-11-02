@@ -54,6 +54,7 @@ def cmd_analyze(args):
     sub_status = f"[green]YES ({meta.subtitle_language})[/green]" if meta.has_subtitles else "[yellow]NO[/yellow]"
     console.print(f"[dim]Signals:[/dim] Heatmap: {'[green]YES[/green]' if meta.has_heatmap else '[yellow]NO (Fallback)[/yellow]'} | "
                   f"Subtitles: {sub_status} | "
+                  f"Chapters: [cyan]{len(meta.chapters)}[/cyan] | "
                   f"Comments Analyzed: [cyan]{len(meta.comments_with_timestamps)}[/cyan]")
 
     # Table of Highlights

@@ -12,6 +12,7 @@ from autoclip.core.models import (
 from autoclip.extractors.heatmap_extractor import HeatmapExtractor
 from autoclip.extractors.comment_extractor import CommentExtractor
 from autoclip.extractors.subtitle_extractor import SubtitleExtractor
+from autoclip.extractors.description_extractor import DescriptionTimestampExtractor
 
 logger = logging.getLogger(__name__)
 
@@ -26,6 +27,7 @@ class YouTubeExtractor:
         subtitle_extractor: Optional[SubtitleExtractor] = None,
         heatmap_extractor: Optional[HeatmapExtractor] = None,
         comment_extractor: Optional[CommentExtractor] = None,
+        description_extractor: Optional[DescriptionTimestampExtractor] = None,
     ):
         self.settings = get_settings()
         self.extract_comments = extract_comments
@@ -34,6 +36,7 @@ class YouTubeExtractor:
         self.subtitle_extractor = subtitle_extractor or SubtitleExtractor()
         self.heatmap_extractor = heatmap_extractor or HeatmapExtractor()
         self.comment_extractor = comment_extractor or CommentExtractor()
+        self.description_extractor = description_extractor or DescriptionTimestampExtractor()
 
         self._ydl_opts = {
             "skip_download": True,
@@ -80,8 +83,8 @@ class YouTubeExtractor:
         thumbnail = info.get("thumbnail")
         description = info.get("description", "")
 
-        # 1. Extract Chapters
-        chapters = self._extract_chapters(info)
+        # 1. Extract Chapters (Official Player Chapters + Description Timestamp Mining)
+        chapters = self._extract_all_chapters(info, description, duration)
 
         # 2. Extract Heatmap via HeatmapExtractor
         heatmap_points = self.heatmap_extractor.extract(info)
@@ -113,9 +116,8 @@ class YouTubeExtractor:
             has_subtitles=len(subtitles) > 0,
         )
 
-    @staticmethod
-    def _extract_chapters(info: Dict[str, Any]) -> List[Chapter]:
-        """Extracts chapter metadata from YouTube manifest."""
+    def _extract_all_chapters(self, info: Dict[str, Any], description: str, duration: float) -> List[Chapter]:
+        """Combines official YouTube chapters with creator timestamps mined from description."""
         chapters: List[Chapter] = []
         raw_chapters = info.get("chapters") or []
         for ch in raw_chapters:
@@ -129,4 +131,16 @@ class YouTubeExtractor:
                 )
             except (ValueError, TypeError):
                 continue
+
+        # Mine description timestamps
+        desc_chapters = self.description_extractor.extract(description, video_duration=duration)
+        if not chapters:
+            return desc_chapters
+
+        # Merge description chapters if not overlapping with existing official chapters
+        for dc in desc_chapters:
+            if not any(abs(dc.start_time - c.start_time) < 4.0 for c in chapters):
+                chapters.append(dc)
+
+        chapters.sort(key=lambda c: c.start_time)
         return chapters

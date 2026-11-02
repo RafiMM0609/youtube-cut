@@ -66,6 +66,7 @@ class ScoreBreakdown(BaseModel):
     comment_score: float = 0.0
     transcript_score: float = 0.0
     chapter_score: float = 0.0
+    speech_score: float = 0.0
 
 
 class HighlightCandidate(BaseModel):

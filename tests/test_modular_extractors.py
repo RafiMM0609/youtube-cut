@@ -6,8 +6,10 @@ from autoclip.extractors.heatmap_extractor import HeatmapExtractor
 from autoclip.extractors.comment_extractor import CommentExtractor
 from autoclip.extractors.subtitle_extractor import SubtitleExtractor
 from autoclip.engine.hook_detector import HookDetector
+from autoclip.engine.speech_dynamics import SpeechDynamicsAnalyzer
 from autoclip.engine.deduplicator import suppress_overlapping_candidates
-from autoclip.core.models import HighlightCandidate, ScoreBreakdown
+from autoclip.extractors.description_extractor import DescriptionTimestampExtractor
+from autoclip.core.models import HighlightCandidate, ScoreBreakdown, SubtitleSegment
 
 
 def test_centralized_settings():
@@ -94,3 +96,44 @@ def test_deduplicator():
     assert len(filtered) == 2
     assert filtered[0].id == "c1"
     assert filtered[1].id == "c3"
+
+
+def test_description_timestamp_extractor():
+    desc = """
+    Halo semua, tonton video ini sampai habis!
+    00:00 - Pembukaan
+    01:30 Rahasia Masa Depan AI
+    [05:45] Tutorial Praktis
+    (1:12:00) - Penutup dan Q&A
+    """
+    chapters = DescriptionTimestampExtractor.extract(desc, video_duration=4500.0)
+    assert len(chapters) == 4
+    assert chapters[0].start_time == 0.0
+    assert chapters[0].title == "Pembukaan"
+    assert chapters[1].start_time == 90.0
+    assert chapters[1].title == "Rahasia Masa Depan AI"
+    assert chapters[2].start_time == 345.0
+    assert chapters[3].start_time == 4320.0
+    assert chapters[3].end_time == 4500.0
+
+
+def test_speech_dynamics_analyzer():
+    # 30 seconds segment with 80 words -> WPM = 80 / 0.5 = 160 WPM (high energy)
+    words_80 = "ini adalah pengujian kecepatan kata per menit dalam video shorts ".split() * 8
+    subs_energetic = [
+        SubtitleSegment(start_time=10.0, end_time=40.0, text=" ".join(words_80[:80]))
+    ]
+    wpm_energetic = SpeechDynamicsAnalyzer.calculate_wpm(10.0, 40.0, subs_energetic)
+    score_energetic = SpeechDynamicsAnalyzer.score_speech_dynamics(10.0, 40.0, subs_energetic)
+
+    assert 150.0 <= wpm_energetic <= 170.0
+    assert score_energetic >= 0.85
+
+    # 30 seconds segment with only 20 words -> WPM = 40 (sluggish)
+    subs_sluggish = [
+        SubtitleSegment(start_time=10.0, end_time=40.0, text="hanya sedikit kata di sini santai sekali.")
+    ]
+    score_sluggish = SpeechDynamicsAnalyzer.score_speech_dynamics(10.0, 40.0, subs_sluggish)
+    assert score_sluggish < score_energetic
+    assert score_sluggish <= 0.40
+

@@ -75,6 +75,13 @@ class Settings(BaseModel):
     loudnorm_target_tp: float = -1.5
     loudnorm_target_lra: float = 11.0
 
+    # Multi-Signal Scoring Weights
+    weight_heatmap: float = 0.45
+    weight_comment: float = 0.20
+    weight_transcript: float = 0.15
+    weight_chapter: float = 0.10
+    weight_speech: float = 0.10
+
     def ensure_directories(self) -> None:
         """Ensures that required runtime directories exist on disk."""
         self.output_dir.mkdir(parents=True, exist_ok=True)
