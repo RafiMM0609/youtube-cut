@@ -51,16 +51,16 @@ def test_sentence_snapper_aligns_to_sentence():
 
 
 def test_strict_id_en_subtitle_filtering():
-    from autoclip.extractors.youtube import YouTubeExtractor
+    from autoclip.extractors.subtitle_extractor import SubtitleExtractor
 
-    ext = YouTubeExtractor()
+    ext = SubtitleExtractor()
 
     # Video with only Japanese / Spanish subtitles
     mock_foreign = {
         "subtitles": {"ja": [{"ext": "json3", "url": "http://example.com"}]},
         "automatic_captions": {"es-orig": [{"ext": "json3", "url": "http://example.com"}]},
     }
-    subs, lang = ext._extract_subtitles(mock_foreign, preferred_lang="id")
+    subs, lang = ext.extract(mock_foreign, preferred_lang="id")
     # Must reject and set to no subtitle
     assert subs == []
     assert lang is None

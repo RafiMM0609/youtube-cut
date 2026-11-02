@@ -1,6 +1,6 @@
 """Aligns clip boundaries to natural speech sentences and pauses."""
 
-from typing import List, Tuple, Optional
+from typing import List, Tuple
 from autoclip.core.models import SubtitleSegment
 
 

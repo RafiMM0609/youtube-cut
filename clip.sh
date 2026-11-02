@@ -16,7 +16,7 @@ TOP=1
 ASPECT="9:16"
 MODE="blur_background"
 MIN_DUR="25.0"
-MAX_DUR="30.0"
+MAX_DUR="60.0"
 SUB_LANG="id"
 BITRATE="6000k"
 PRESET="fast"
@@ -46,7 +46,7 @@ Opsi:
   -a, --aspect <aspect>   Rasio aspek target (9:16, 1:1, 16:9) (default: 9:16)
   -m, --mode <mode>       Mode framing (blur_background, center_crop, fit) (default: blur_background)
       --min-dur <sec>     Durasi minimum klip dalam detik (default: 25.0)
-      --max-dur <sec>     Durasi maksimum klip dalam detik (default: 30.0)
+      --max-dur <sec>     Durasi maksimum klip dalam detik (default: 60.0)
   -s, --sub-lang <code>   Bahasa subtitle prioritas (default: id)
   -b, --bitrate <bitrate> Target video bitrate (default: 6000k)
   -p, --preset <preset>   Preset FFmpeg (default: fast)

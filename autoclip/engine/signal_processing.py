@@ -1,7 +1,6 @@
 """Signal processing algorithms for heatmap smoothing and peak detection."""
 
-import math
-from typing import List, Tuple, Dict, Any
+from typing import List
 
 
 def moving_average(values: List[float], window_size: int = 3) -> List[float]:

@@ -4,6 +4,8 @@ from enum import Enum
 from typing import List, Optional, Dict, Any
 from pydantic import BaseModel, Field
 
+from autoclip.core.config import get_settings
+
 
 class AspectRatio(str, Enum):
     """Output video aspect ratio targets."""
@@ -98,8 +100,6 @@ class VideoMetadata(BaseModel):
     has_heatmap: bool = False
     has_subtitles: bool = False
 
-
-from autoclip.core.config import get_settings
 
 
 class ClipperConfig(BaseModel):

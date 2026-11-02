@@ -3,7 +3,6 @@
 import uuid
 import logging
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Optional, List, Dict, Callable
 
 from autoclip.core.models import (

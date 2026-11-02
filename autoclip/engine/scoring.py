@@ -8,7 +8,6 @@ from autoclip.core.models import (
     VideoMetadata,
     HighlightCandidate,
     ScoreBreakdown,
-    HeatmapPoint,
 )
 from autoclip.engine.signal_processing import moving_average, find_peaks
 from autoclip.engine.sentence_snapper import SentenceSnapper

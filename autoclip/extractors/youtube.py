@@ -113,10 +113,6 @@ class YouTubeExtractor:
             has_subtitles=len(subtitles) > 0,
         )
 
-    def _extract_subtitles(self, info: Dict[str, Any], preferred_lang: Optional[str] = None):
-        """Delegates subtitle resolution to SubtitleExtractor for backward compatibility."""
-        return self.subtitle_extractor.extract(info, preferred_lang=preferred_lang)
-
     @staticmethod
     def _extract_chapters(info: Dict[str, Any]) -> List[Chapter]:
         """Extracts chapter metadata from YouTube manifest."""

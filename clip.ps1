@@ -42,7 +42,7 @@ param (
     [double]$MinDur = 25.0,
 
     [Parameter(Mandatory = $false)]
-    [double]$MaxDur = 30.0,
+    [double]$MaxDur = 60.0,
 
     [Parameter(Mandatory = $false)]
     [string]$SubLang = "id",  # Ganti dengan 'en', 'id', dll.
