@@ -65,8 +65,14 @@ class Settings(BaseModel):
     # Video Rendering & FFmpeg Defaults
     default_aspect_ratio: str = "9:16"
     default_render_mode: str = "blur_background"
-    default_min_duration: float = 25.0
-    default_max_duration: float = 60.0
+    # Gameplay highlights are short (a clutch, a reaction, a fail). A 25-60s
+    # window padded short moments into filler, which read as "wrong section".
+    default_min_duration: float = Field(
+        default_factory=lambda: float(os.getenv("AUTOCLIP_MIN_DURATION", "15.0"))
+    )
+    default_max_duration: float = Field(
+        default_factory=lambda: float(os.getenv("AUTOCLIP_MAX_DURATION", "35.0"))
+    )
     default_top_clips: int = 3
     video_bitrate: str = "6000k"
     audio_bitrate: str = "192k"
@@ -81,6 +87,16 @@ class Settings(BaseModel):
     weight_transcript: float = 0.15
     weight_chapter: float = 0.10
     weight_speech: float = 0.10
+
+    # Heatmap Informativeness (flatness) Detection
+    # Edited gameplay is pre-trimmed, so its replay curve is often flat and
+    # peak-picking there is arbitrary. These thresholds decide when to distrust it.
+    heatmap_flat_min_dynamic_range: float = Field(
+        default_factory=lambda: float(os.getenv("AUTOCLIP_HEATMAP_FLAT_MIN_RANGE", "0.25"))
+    )
+    heatmap_flat_min_prominence_ratio: float = Field(
+        default_factory=lambda: float(os.getenv("AUTOCLIP_HEATMAP_FLAT_MIN_PROMINENCE", "0.20"))
+    )
 
     def ensure_directories(self) -> None:
         """Ensures that required runtime directories exist on disk."""

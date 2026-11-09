@@ -15,6 +15,7 @@ from autoclip.engine.sentence_snapper import SentenceSnapper
 from autoclip.engine.hook_detector import HookDetector
 from autoclip.engine.speech_dynamics import SpeechDynamicsAnalyzer
 from autoclip.engine.deduplicator import suppress_overlapping_candidates
+from autoclip.engine.heatmap_analyzer import HeatmapAnalyzer, HeatmapVerdict
 
 logger = logging.getLogger(__name__)
 
@@ -40,22 +41,62 @@ class ScoringEngine:
         self.w_speech = weight_speech if weight_speech is not None else settings.weight_speech
         self.hook_detector = hook_detector or HookDetector()
         self.speech_analyzer = speech_analyzer or SpeechDynamicsAnalyzer()
+        self.heatmap_analyzer = HeatmapAnalyzer()
+        self._settings = settings
+        #: Verdict from the most recent detection run, for observability.
+        self.last_heatmap_verdict: Optional[HeatmapVerdict] = None
+
+    def _heatmap_is_usable(self, metadata: VideoMetadata) -> bool:
+        """True when a heatmap exists *and* its curve carries real peaks."""
+        if not metadata.has_heatmap:
+            self.last_heatmap_verdict = None
+            return False
+
+        verdict = self.heatmap_analyzer.analyze(
+            heatmap=metadata.heatmap,
+            video_duration=metadata.duration,
+            min_dynamic_range=self._settings.heatmap_flat_min_dynamic_range,
+            min_prominence_ratio=self._settings.heatmap_flat_min_prominence_ratio,
+        )
+        self.last_heatmap_verdict = verdict
+
+        if verdict.is_flat:
+            logger.info(
+                "Heatmap present but flat (%s); falling back to alternative signals",
+                "; ".join(verdict.reasons) or "no stand-out peak",
+            )
+        return not verdict.is_flat
 
     def detect_highlights(
         self,
         metadata: VideoMetadata,
         target_count: int = 3,
-        min_duration: float = 25.0,
-        max_duration: float = 60.0,
+        min_duration: Optional[float] = None,
+        max_duration: Optional[float] = None,
     ) -> List[HighlightCandidate]:
         """Runs multi-signal scoring and returns top non-overlapping highlight candidates."""
+        if min_duration is None:
+            min_duration = self._settings.default_min_duration
+        if max_duration is None:
+            max_duration = self._settings.default_max_duration
+        if min_duration > max_duration:
+            min_duration, max_duration = max_duration, min_duration
         logger.info(f"Analyzing highlights for: {metadata.title} ({metadata.duration:.1f}s)")
 
-        if metadata.has_heatmap:
+        if self._heatmap_is_usable(metadata):
             candidates = self._score_from_heatmap(metadata, min_duration, max_duration)
         else:
-            logger.info("No heatmap available; falling back to comments, chapters, and transcript")
+            logger.info("No usable heatmap; falling back to comments, chapters, and transcript")
             candidates = self._score_from_alternative_signals(metadata, min_duration, max_duration)
+
+        # A flat heatmap can leave every alternative signal empty. Returning
+        # nothing would silently break a fire-and-forget batch, so space clips
+        # evenly across the video as a last resort.
+        if not candidates and metadata.duration > 0:
+            logger.info("No signal-based candidates; falling back to even time slicing")
+            candidates = self._score_from_time_slicing(
+                metadata, target_count, min_duration, max_duration
+            )
 
         # Sort by composite score descending
         candidates.sort(key=lambda c: c.composite_score, reverse=True)
@@ -214,6 +255,59 @@ class ScoringEngine:
                     )
                 )
 
+        return candidates
+
+    def _score_from_time_slicing(
+        self,
+        metadata: VideoMetadata,
+        target_count: int,
+        min_duration: float,
+        max_duration: float,
+    ) -> List[HighlightCandidate]:
+        """Last-resort even spacing across the video when no signal yields a peak."""
+        duration = metadata.duration
+        if duration <= 0 or target_count <= 0:
+            return []
+
+        clip_len = min(max_duration, max(min_duration, (min_duration + max_duration) / 2.0))
+        if clip_len >= duration:
+            slots = 1
+        else:
+            slots = min(target_count, max(1, int(duration // clip_len)))
+
+        candidates: List[HighlightCandidate] = []
+        for i in range(slots):
+            # Centre each slot within its slice so clips do not hug the edges.
+            centre = ((i + 0.5) / slots) * duration
+            raw_start = max(0.0, centre - clip_len / 2.0)
+            raw_end = raw_start + clip_len
+
+            snapped_start, snapped_end, snippet = SentenceSnapper.snap(
+                raw_start, raw_end, metadata.subtitles,
+                min_duration, max_duration, duration,
+            )
+            speech_score = self.speech_analyzer.score_speech_dynamics(
+                snapped_start, snapped_end, metadata.subtitles
+            )
+            trans_score = self.hook_detector.score_transcript(snippet)
+            composite = (speech_score * 0.5) + (trans_score * 0.5)
+
+            candidates.append(
+                HighlightCandidate(
+                    id=f"clip_slice_{int(snapped_start)}",
+                    start_time=snapped_start,
+                    end_time=snapped_end,
+                    duration=round(snapped_end - snapped_start, 2),
+                    composite_score=round(composite, 3),
+                    breakdown=ScoreBreakdown(
+                        speech_score=round(speech_score, 3),
+                        transcript_score=round(trans_score, 3),
+                    ),
+                    label=f"Even slice #{i + 1}",
+                    transcript_snippet=snippet[:180] if snippet else None,
+                    confidence_tier="LOW",
+                )
+            )
         return candidates
 
     @staticmethod
