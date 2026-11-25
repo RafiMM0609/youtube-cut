@@ -55,7 +55,11 @@ class PipelineOrchestrator:
 
         try:
             # 1. Extraction
-            metadata = self.extractor.extract(video_url, preferred_lang=cfg.subtitle_language)
+            metadata = self.extractor.extract(
+                video_url,
+                preferred_lang=cfg.subtitle_language,
+                extract_audio=cfg.enable_audio_analysis,
+            )
             job.metadata = metadata
             job.status = JobStatus.ANALYZING
             job.stage_message = "Running multi-signal scoring algorithm..."
@@ -110,8 +114,12 @@ class PipelineOrchestrator:
                 progress_callback(prog, msg)
 
         try:
-            update_progress(0.15, "Extracting YouTube heatmap and transcripts...")
-            metadata = self.extractor.extract(video_url, preferred_lang=cfg.subtitle_language)
+            update_progress(0.15, "Extracting YouTube heatmap, audio, and transcripts...")
+            metadata = self.extractor.extract(
+                video_url,
+                preferred_lang=cfg.subtitle_language,
+                extract_audio=cfg.enable_audio_analysis,
+            )
             job.metadata = metadata
 
             update_progress(0.40, "Scoring and detecting highlights...")

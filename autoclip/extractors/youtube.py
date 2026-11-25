@@ -13,6 +13,7 @@ from autoclip.extractors.heatmap_extractor import HeatmapExtractor
 from autoclip.extractors.comment_extractor import CommentExtractor
 from autoclip.extractors.subtitle_extractor import SubtitleExtractor
 from autoclip.extractors.description_extractor import DescriptionTimestampExtractor
+from autoclip.extractors.audio_extractor import AudioExtractor
 
 logger = logging.getLogger(__name__)
 
@@ -24,19 +25,25 @@ class YouTubeExtractor:
         self,
         extract_comments: bool = True,
         max_comments: int = 50,
+        extract_audio: Optional[bool] = None,
         subtitle_extractor: Optional[SubtitleExtractor] = None,
         heatmap_extractor: Optional[HeatmapExtractor] = None,
         comment_extractor: Optional[CommentExtractor] = None,
         description_extractor: Optional[DescriptionTimestampExtractor] = None,
+        audio_extractor: Optional[AudioExtractor] = None,
     ):
         self.settings = get_settings()
         self.extract_comments = extract_comments
         self.max_comments = max_comments
+        self.extract_audio = (
+            extract_audio if extract_audio is not None else self.settings.enable_audio_analysis
+        )
 
         self.subtitle_extractor = subtitle_extractor or SubtitleExtractor()
         self.heatmap_extractor = heatmap_extractor or HeatmapExtractor()
         self.comment_extractor = comment_extractor or CommentExtractor()
         self.description_extractor = description_extractor or DescriptionTimestampExtractor()
+        self.audio_extractor = audio_extractor or AudioExtractor()
 
         self._ydl_opts = {
             "skip_download": True,
@@ -56,12 +63,18 @@ class YouTubeExtractor:
             },
         }
 
-    def extract(self, video_url: str, preferred_lang: Optional[str] = None) -> VideoMetadata:
-        """Extracts complete metadata, heatmap, subtitles, and timestamped comments.
+    def extract(
+        self,
+        video_url: str,
+        preferred_lang: Optional[str] = None,
+        extract_audio: Optional[bool] = None,
+    ) -> VideoMetadata:
+        """Extracts complete metadata, heatmap, subtitles, comments, and audio excitement.
 
         Args:
             video_url: YouTube watch URL or Short URL.
             preferred_lang: Optional ISO language code to prioritize for subtitles (e.g. 'id', 'en').
+            extract_audio: Whether to download and analyze audio stream (defaults to instance setting).
 
         Returns:
             Populated VideoMetadata domain model.
@@ -97,6 +110,16 @@ class YouTubeExtractor:
         # 4. Extract Timestamped Comments via CommentExtractor
         comment_signals = self.comment_extractor.extract(info) if self.extract_comments else []
 
+        # 5. Extract & Analyze Audio Excitement (Phase 2)
+        should_extract_audio = (
+            extract_audio if extract_audio is not None else self.extract_audio
+        )
+        audio_analysis = None
+        if should_extract_audio:
+            audio_analysis = self.audio_extractor.extract(video_url, video_id=video_id)
+
+        has_audio = bool(audio_analysis and audio_analysis.is_available)
+
         return VideoMetadata(
             id=video_id,
             url=video_url,
@@ -112,8 +135,10 @@ class YouTubeExtractor:
             subtitles=subtitles,
             subtitle_language=detected_sub_lang,
             comments_with_timestamps=comment_signals,
+            audio_analysis=audio_analysis,
             has_heatmap=len(heatmap_points) > 0,
             has_subtitles=len(subtitles) > 0,
+            has_audio_analysis=has_audio,
         )
 
     def _extract_all_chapters(self, info: Dict[str, Any], description: str, duration: float) -> List[Chapter]:

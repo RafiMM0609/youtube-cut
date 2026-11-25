@@ -10,10 +10,11 @@ from autoclip.core.models import (
     HighlightCandidate,
     ScoreBreakdown,
 )
-from autoclip.engine.signal_processing import moving_average, find_peaks
+from autoclip.engine.signal_processing import moving_average, find_peaks, calculate_time_scaled_params
 from autoclip.engine.sentence_snapper import SentenceSnapper
 from autoclip.engine.hook_detector import HookDetector
 from autoclip.engine.speech_dynamics import SpeechDynamicsAnalyzer
+from autoclip.engine.audio_analyzer import AudioExcitementAnalyzer
 from autoclip.engine.deduplicator import suppress_overlapping_candidates
 from autoclip.engine.heatmap_analyzer import HeatmapAnalyzer, HeatmapVerdict
 
@@ -26,25 +27,68 @@ class ScoringEngine:
     def __init__(
         self,
         weight_heatmap: Optional[float] = None,
+        weight_audio: Optional[float] = None,
         weight_comment: Optional[float] = None,
         weight_transcript: Optional[float] = None,
         weight_chapter: Optional[float] = None,
         weight_speech: Optional[float] = None,
         hook_detector: Optional[HookDetector] = None,
         speech_analyzer: Optional[SpeechDynamicsAnalyzer] = None,
+        audio_analyzer: Optional[AudioExcitementAnalyzer] = None,
     ):
         settings = get_settings()
         self.w_heat = weight_heatmap if weight_heatmap is not None else settings.weight_heatmap
+        self.w_audio = weight_audio if weight_audio is not None else settings.weight_audio
         self.w_comm = weight_comment if weight_comment is not None else settings.weight_comment
         self.w_trans = weight_transcript if weight_transcript is not None else settings.weight_transcript
         self.w_chap = weight_chapter if weight_chapter is not None else settings.weight_chapter
         self.w_speech = weight_speech if weight_speech is not None else settings.weight_speech
         self.hook_detector = hook_detector or HookDetector()
         self.speech_analyzer = speech_analyzer or SpeechDynamicsAnalyzer()
+        self.audio_analyzer = audio_analyzer or AudioExcitementAnalyzer()
         self.heatmap_analyzer = HeatmapAnalyzer()
         self._settings = settings
         #: Verdict from the most recent detection run, for observability.
         self.last_heatmap_verdict: Optional[HeatmapVerdict] = None
+
+    def _get_effective_weights(self, has_audio: bool) -> dict:
+        """Returns normalized weights. When audio is unavailable, its weight is redistributed pro-rata."""
+        if has_audio and self.w_audio > 0:
+            total = (
+                self.w_audio
+                + self.w_heat
+                + self.w_trans
+                + self.w_comm
+                + self.w_speech
+                + self.w_chap
+            )
+            total = total if total > 0 else 1.0
+            return {
+                "audio": self.w_audio / total,
+                "heat": self.w_heat / total,
+                "trans": self.w_trans / total,
+                "comm": self.w_comm / total,
+                "speech": self.w_speech / total,
+                "chap": self.w_chap / total,
+            }
+        else:
+            # Pro-rata redistribution of audio weight across remaining signals
+            rem_sum = (
+                self.w_heat
+                + self.w_trans
+                + self.w_comm
+                + self.w_speech
+                + self.w_chap
+            )
+            rem_sum = rem_sum if rem_sum > 0 else 1.0
+            return {
+                "audio": 0.0,
+                "heat": self.w_heat / rem_sum,
+                "trans": self.w_trans / rem_sum,
+                "comm": self.w_comm / rem_sum,
+                "speech": self.w_speech / rem_sum,
+                "chap": self.w_chap / rem_sum,
+            }
 
     def _heatmap_is_usable(self, metadata: VideoMetadata) -> bool:
         """True when a heatmap exists *and* its curve carries real peaks."""
@@ -106,6 +150,7 @@ class ScoringEngine:
             candidates=candidates,
             target_count=target_count,
             max_overlap_seconds=5.0,
+            min_separation_seconds=self._settings.min_separation_seconds,
         )
 
     def _score_from_heatmap(
@@ -116,8 +161,30 @@ class ScoringEngine:
     ) -> List[HighlightCandidate]:
         """Extracts peak candidates from YouTube's most replayed heatmap curve."""
         raw_values = [p.value for p in metadata.heatmap]
-        smoothed = moving_average(raw_values, window_size=3)
-        peak_indices = find_peaks(smoothed, min_prominence=0.04, min_distance=2, threshold=0.10)
+        dynamic_range = max(raw_values) - min(raw_values) if raw_values else 0.0
+
+        # Phase 1: Time-based parameter scaling
+        scaled_params = calculate_time_scaled_params(
+            video_duration=metadata.duration,
+            bucket_count=len(metadata.heatmap),
+            dynamic_range=dynamic_range,
+            target_smoothing_seconds=self._settings.peak_smoothing_seconds,
+            target_min_distance_seconds=self._settings.peak_min_distance_seconds,
+            prominence_ratio=self._settings.peak_prominence_ratio,
+            min_threshold=self._settings.peak_min_threshold,
+        )
+        smoothed = moving_average(raw_values, window_size=scaled_params["window_size"])
+        peak_indices = find_peaks(
+            smoothed,
+            min_prominence=scaled_params["min_prominence"],
+            min_distance=scaled_params["min_distance"],
+            threshold=scaled_params["threshold"],
+        )
+
+        has_audio = bool(
+            metadata.has_audio_analysis and metadata.audio_analysis and metadata.audio_analysis.is_available
+        )
+        weights = self._get_effective_weights(has_audio)
 
         candidates: List[HighlightCandidate] = []
 
@@ -145,17 +212,23 @@ class ScoringEngine:
 
             # Calculate individual sub-scores
             heat_score = min(1.0, peak_intensity * 1.2)
+            audio_score = (
+                self.audio_analyzer.score_window(snapped_start, snapped_end, metadata.audio_analysis)
+                if has_audio and metadata.audio_analysis
+                else 0.0
+            )
             comm_score = self._compute_comment_score(snapped_start, snapped_end, metadata)
             trans_score = self.hook_detector.score_transcript(snippet)
             chap_score = self._compute_chapter_score(snapped_start, snapped_end, metadata)
             speech_score = self.speech_analyzer.score_speech_dynamics(snapped_start, snapped_end, metadata.subtitles)
 
             composite = (
-                (self.w_heat * heat_score) +
-                (self.w_comm * comm_score) +
-                (self.w_trans * trans_score) +
-                (self.w_chap * chap_score) +
-                (self.w_speech * speech_score)
+                (weights["heat"] * heat_score)
+                + (weights["audio"] * audio_score)
+                + (weights["comm"] * comm_score)
+                + (weights["trans"] * trans_score)
+                + (weights["chap"] * chap_score)
+                + (weights["speech"] * speech_score)
             )
 
             tier = "HIGH" if composite >= 0.70 else ("MEDIUM" if composite >= 0.45 else "LOW")
@@ -169,6 +242,7 @@ class ScoringEngine:
                     composite_score=round(composite, 3),
                     breakdown=ScoreBreakdown(
                         heatmap_score=round(heat_score, 3),
+                        audio_score=round(audio_score, 3),
                         comment_score=round(comm_score, 3),
                         transcript_score=round(trans_score, 3),
                         chapter_score=round(chap_score, 3),
@@ -188,10 +262,61 @@ class ScoringEngine:
         min_duration: float,
         max_duration: float,
     ) -> List[HighlightCandidate]:
-        """Fallback scoring using comments, chapters, and transcript density."""
+        """Fallback scoring using audio peaks, comments, chapters, and transcript density."""
         candidates: List[HighlightCandidate] = []
+        has_audio = bool(
+            metadata.has_audio_analysis and metadata.audio_analysis and metadata.audio_analysis.is_available
+        )
 
-        # 1. Use comment timestamps if available
+        # 1. Architectural inversion: if audio is available, audio excitation peaks lead the alternative signal path
+        if has_audio and metadata.audio_analysis:
+            audio_peaks = self.audio_analyzer.find_audio_peaks(
+                metadata.audio_analysis,
+                min_distance_seconds=self._settings.peak_min_distance_seconds,
+            )
+            half_dur = (min_duration + max_duration) / 4.0
+            for peak_time in audio_peaks:
+                raw_start = max(0.0, peak_time - half_dur)
+                raw_end = raw_start + (min_duration + max_duration) / 2.0
+                snapped_start, snapped_end, snippet = SentenceSnapper.snap(
+                    raw_start, raw_end, metadata.subtitles, min_duration, max_duration, metadata.duration
+                )
+                audio_score = self.audio_analyzer.score_window(snapped_start, snapped_end, metadata.audio_analysis)
+                comm_score = self._compute_comment_score(snapped_start, snapped_end, metadata)
+                trans_score = self.hook_detector.score_transcript(snippet)
+                chap_score = self._compute_chapter_score(snapped_start, snapped_end, metadata)
+                speech_score = self.speech_analyzer.score_speech_dynamics(snapped_start, snapped_end, metadata.subtitles)
+
+                composite = (
+                    (0.40 * audio_score)
+                    + (0.20 * comm_score)
+                    + (0.15 * trans_score)
+                    + (0.15 * speech_score)
+                    + (0.10 * chap_score)
+                )
+                tier = "HIGH" if composite >= 0.65 else ("MEDIUM" if composite >= 0.45 else "LOW")
+                candidates.append(
+                    HighlightCandidate(
+                        id=f"clip_audio_{int(snapped_start)}",
+                        start_time=snapped_start,
+                        end_time=snapped_end,
+                        duration=round(snapped_end - snapped_start, 2),
+                        composite_score=round(composite, 3),
+                        breakdown=ScoreBreakdown(
+                            heatmap_score=0.0,
+                            audio_score=round(audio_score, 3),
+                            comment_score=round(comm_score, 3),
+                            transcript_score=round(trans_score, 3),
+                            chapter_score=round(chap_score, 3),
+                            speech_score=round(speech_score, 3),
+                        ),
+                        label=f"Audio Peak @ {int(snapped_start // 60):02d}:{int(snapped_start % 60):02d}",
+                        transcript_snippet=snippet[:180] + ("..." if len(snippet) > 180 else "") if snippet else None,
+                        confidence_tier=tier,
+                    )
+                )
+
+        # 2. Use comment timestamps if available
         for cs in metadata.comments_with_timestamps:
             raw_start = max(0.0, cs.timestamp_seconds - 5.0)
             raw_end = raw_start + ((min_duration + max_duration) / 2.0)
@@ -204,8 +329,22 @@ class ScoringEngine:
             trans_score = self.hook_detector.score_transcript(snippet)
             chap_score = self._compute_chapter_score(snapped_start, snapped_end, metadata)
             speech_score = self.speech_analyzer.score_speech_dynamics(snapped_start, snapped_end, metadata.subtitles)
+            audio_score = (
+                self.audio_analyzer.score_window(snapped_start, snapped_end, metadata.audio_analysis)
+                if has_audio and metadata.audio_analysis
+                else 0.0
+            )
 
-            composite = (comm_score * 0.40) + (speech_score * 0.25) + (trans_score * 0.20) + (chap_score * 0.15)
+            if has_audio:
+                composite = (
+                    (0.30 * audio_score)
+                    + (0.30 * comm_score)
+                    + (0.20 * speech_score)
+                    + (0.10 * trans_score)
+                    + (0.10 * chap_score)
+                )
+            else:
+                composite = (comm_score * 0.40) + (speech_score * 0.25) + (trans_score * 0.20) + (chap_score * 0.15)
             tier = "HIGH" if composite >= 0.60 else "MEDIUM"
 
             candidates.append(
@@ -217,6 +356,7 @@ class ScoringEngine:
                     composite_score=round(composite, 3),
                     breakdown=ScoreBreakdown(
                         heatmap_score=0.0,
+                        audio_score=round(audio_score, 3),
                         comment_score=round(comm_score, 3),
                         transcript_score=round(trans_score, 3),
                         chapter_score=round(chap_score, 3),
@@ -228,7 +368,7 @@ class ScoringEngine:
                 )
             )
 
-        # 2. If still empty, use chapters or time slicing
+        # 3. If still empty, use chapters or time slicing
         if not candidates and metadata.chapters:
             for ch in metadata.chapters:
                 snapped_start, snapped_end, snippet = SentenceSnapper.snap(
@@ -236,7 +376,15 @@ class ScoringEngine:
                 )
                 speech_score = self.speech_analyzer.score_speech_dynamics(snapped_start, snapped_end, metadata.subtitles)
                 trans_score = self.hook_detector.score_transcript(snippet)
-                composite = (0.8 * 0.50) + (speech_score * 0.30) + (trans_score * 0.20)
+                audio_score = (
+                    self.audio_analyzer.score_window(snapped_start, snapped_end, metadata.audio_analysis)
+                    if has_audio and metadata.audio_analysis
+                    else 0.0
+                )
+                if has_audio:
+                    composite = (0.40 * 0.8) + (0.30 * audio_score) + (0.15 * speech_score) + (0.15 * trans_score)
+                else:
+                    composite = (0.8 * 0.50) + (speech_score * 0.30) + (trans_score * 0.20)
                 candidates.append(
                     HighlightCandidate(
                         id=f"clip_chap_{int(snapped_start)}",
@@ -245,6 +393,8 @@ class ScoringEngine:
                         duration=round(snapped_end - snapped_start, 2),
                         composite_score=round(composite, 3),
                         breakdown=ScoreBreakdown(
+                            heatmap_score=0.0,
+                            audio_score=round(audio_score, 3),
                             chapter_score=0.8,
                             speech_score=round(speech_score, 3),
                             transcript_score=round(trans_score, 3),
@@ -275,6 +425,10 @@ class ScoringEngine:
         else:
             slots = min(target_count, max(1, int(duration // clip_len)))
 
+        has_audio = bool(
+            metadata.has_audio_analysis and metadata.audio_analysis and metadata.audio_analysis.is_available
+        )
+
         candidates: List[HighlightCandidate] = []
         for i in range(slots):
             # Centre each slot within its slice so clips do not hug the edges.
@@ -290,7 +444,16 @@ class ScoringEngine:
                 snapped_start, snapped_end, metadata.subtitles
             )
             trans_score = self.hook_detector.score_transcript(snippet)
-            composite = (speech_score * 0.5) + (trans_score * 0.5)
+            audio_score = (
+                self.audio_analyzer.score_window(snapped_start, snapped_end, metadata.audio_analysis)
+                if has_audio and metadata.audio_analysis
+                else 0.0
+            )
+
+            if has_audio:
+                composite = (audio_score * 0.40) + (speech_score * 0.30) + (trans_score * 0.30)
+            else:
+                composite = (speech_score * 0.5) + (trans_score * 0.5)
 
             candidates.append(
                 HighlightCandidate(
@@ -300,6 +463,7 @@ class ScoringEngine:
                     duration=round(snapped_end - snapped_start, 2),
                     composite_score=round(composite, 3),
                     breakdown=ScoreBreakdown(
+                        audio_score=round(audio_score, 3),
                         speech_score=round(speech_score, 3),
                         transcript_score=round(trans_score, 3),
                     ),

@@ -85,3 +85,60 @@ def find_peaks(
             selected_indices.append(idx)
 
     return selected_indices
+
+
+def calculate_time_scaled_params(
+    video_duration: float,
+    bucket_count: int,
+    dynamic_range: float = 1.0,
+    target_smoothing_seconds: float = 12.0,
+    target_min_distance_seconds: float = 10.0,
+    prominence_ratio: float = 0.15,
+    min_threshold: float = 0.10,
+) -> dict:
+    """Calculates index-based signal processing parameters scaled to video duration.
+
+    Converts second-based targets into index parameters:
+    - window_size: odd integer spanning ~target_smoothing_seconds (effective span ~ ±5-8s)
+    - min_distance: index distance representing ~target_min_distance_seconds (~10s)
+    - min_prominence: scaled relative to the curve's own dynamic range
+    - threshold: absolute minimum threshold
+
+    Args:
+        video_duration: Video length in seconds.
+        bucket_count: Number of buckets in the heatmap.
+        dynamic_range: Dynamic range (max - min) of the signal.
+        target_smoothing_seconds: Target smoothing window in seconds.
+        target_min_distance_seconds: Target minimum temporal separation in seconds.
+        prominence_ratio: Minimum prominence ratio relative to dynamic range.
+        min_threshold: Absolute minimum intensity threshold.
+
+    Returns:
+        Dict with keys: 'window_size', 'min_distance', 'min_prominence', 'threshold'.
+    """
+    if bucket_count <= 0 or video_duration <= 0:
+        return {
+            "window_size": 3,
+            "min_distance": 2,
+            "min_prominence": 0.04,
+            "threshold": min_threshold,
+        }
+
+    bucket_sec = video_duration / bucket_count
+
+    # Calculate odd window_size
+    raw_w = max(1, int(round(target_smoothing_seconds / bucket_sec)))
+    if raw_w % 2 == 0:
+        raw_w = raw_w - 1 if raw_w > 1 else raw_w + 1
+    window_size = min(raw_w, bucket_count if bucket_count % 2 != 0 else max(1, bucket_count - 1))
+    window_size = max(1, window_size)
+
+    min_distance = max(1, int(round(target_min_distance_seconds / bucket_sec)))
+    min_prominence = max(0.02, dynamic_range * prominence_ratio)
+
+    return {
+        "window_size": window_size,
+        "min_distance": min_distance,
+        "min_prominence": round(min_prominence, 4),
+        "threshold": min_threshold,
+    }
