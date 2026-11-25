@@ -142,6 +142,55 @@ class Settings(BaseModel):
         default_factory=lambda: os.getenv("AUTOCLIP_TEBAR_AUTO_PUBLISH", "false").lower() in ("true", "1", "yes")
     )
 
+    # Next-Gen AI Football Storytelling & Hybrid Director Settings
+    llm_provider: str = Field(
+        default_factory=lambda: os.getenv("AUTOCLIP_LLM_PROVIDER", "auto")
+    )
+    gemini_api_key: Optional[str] = Field(
+        default_factory=lambda: os.getenv("GEMINI_API_KEY", "")
+    )
+    gemini_filter_model: str = Field(
+        default_factory=lambda: os.getenv("AUTOCLIP_GEMINI_FILTER_MODEL", "gemini-2.5-flash")
+    )
+    gemini_writer_model: str = Field(
+        default_factory=lambda: os.getenv("AUTOCLIP_GEMINI_WRITER_MODEL", "gemini-2.5-flash")
+    )
+    openai_api_key: Optional[str] = Field(
+        default_factory=lambda: os.getenv("OPENAI_API_KEY", "")
+    )
+    llm_base_url: str = Field(
+        default_factory=lambda: os.getenv("AUTOCLIP_LLM_BASE_URL", "https://api.openai.com/v1")
+    )
+    openai_filter_model: str = Field(
+        default_factory=lambda: os.getenv("AUTOCLIP_OPENAI_FILTER_MODEL", "gpt-4o-mini")
+    )
+    openai_writer_model: str = Field(
+        default_factory=lambda: os.getenv("AUTOCLIP_OPENAI_WRITER_MODEL", "gpt-4o-mini")
+    )
+    max_factpack_tokens: int = Field(
+        default_factory=lambda: int(os.getenv("AUTOCLIP_MAX_FACTPACK_TOKENS", "2500"))
+    )
+
+    # Voice-Over (TTS) Settings
+    tts_provider: str = Field(
+        default_factory=lambda: os.getenv("AUTOCLIP_TTS_PROVIDER", "auto")
+    )
+    tts_voice_id: str = Field(
+        default_factory=lambda: os.getenv("AUTOCLIP_TTS_VOICE", "id-ID-ArdiNeural")
+    )
+    tts_rate: str = Field(
+        default_factory=lambda: os.getenv("AUTOCLIP_TTS_RATE", "+8%")
+    )
+    tts_openai_model: str = Field(
+        default_factory=lambda: os.getenv("AUTOCLIP_TTS_OPENAI_MODEL", "gpt-4o-mini-tts")
+    )
+    tts_openai_voice: str = Field(
+        default_factory=lambda: os.getenv("AUTOCLIP_TTS_OPENAI_VOICE", "onyx")
+    )
+    story_target_duration: float = Field(
+        default_factory=lambda: float(os.getenv("AUTOCLIP_STORY_TARGET_DURATION", "35.0"))
+    )
+
     def ensure_directories(self) -> None:
         """Ensures that required runtime directories exist on disk."""
         self.output_dir.mkdir(parents=True, exist_ok=True)
