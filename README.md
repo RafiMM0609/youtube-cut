@@ -1,10 +1,10 @@
-# 🎬 AutoClip Studio (Enterprise Edition) - Powered by `uv` ⚡
+# 🎬 AutoClip Studio v2.0 (Enterprise Edition) - Powered by `uv` ⚡
 
-> **Automated Multi-Signal YouTube Highlight Detection & 9:16 Vertical Video Clipper**
+> **Automated Clipping & AI Football Storytelling Engine (9:16 Vertical Video Pipeline)**
 
-Panduan untuk AI yang menjalankan repo ini: [AGENTS.md](AGENTS.md) — setup, render, review, dan pengiriman draft TikTok.
+Panduan untuk AI yang menjalankan repo ini: [AGENTS.md](AGENTS.md) — setup, render, review, storytelling workflow, dan pengiriman draft TikTok.
 
-AutoClip Studio is an enterprise-grade engine designed to automate the process of converting long-form YouTube videos into high-engagement **Shorts, TikToks, and Instagram Reels**. 
+AutoClip Studio v2.0 is an enterprise-grade engine designed to automate the process of converting long-form YouTube videos into high-engagement **Shorts, TikToks, and Instagram Reels**, now expanded with a **Next-Gen AI Football Storytelling** pipeline (`autoclip story`) that combines token-frugal AI scripting, programmatic 1080×1920 visual templates, Indonesian/English TTS voice-overs, and multi-scene FFmpeg composition.
 
 Equipped with modern Python project tooling managed entirely by **[Astral uv](https://github.com/astral-sh/uv)** for near-instant package resolution, reproducible builds, and seamless execution.
 
@@ -155,6 +155,90 @@ uv run autoclip clip "https://www.youtube.com/watch?v=VIDEO_ID" --top 3 --aspect
 * `--wormhole`: Langsung kirim hasil klip via Magic Wormhole setelah selesai render.
 * `--qr`: Menampilkan kode QR di terminal agar mudah di-scan dari HP.
 * `--out <path>`: Direktori tujuan file MP4 (default: `./output`).
+
+---
+
+## ⚽ Next-Gen: AI Football Storytelling (`autoclip story`)
+
+AutoClip Studio v2.0 introduces `autoclip story`, a token-frugal storytelling engine tailored for **30–45 second vertical football content** (Liga Indonesia / Liga 1, Timnas, and global football analysis). Instead of sending heavy raw video frames to multimodal LLMs, it prepares a compact local `FactPack`, directs a 4-beat `StoryTimeline` JSON, synthesizes audio-driven voice-overs + procedural SFX, renders crisp 1080×1920 programmatic templates, and composes a final MP4 ready for TikTok/Reels/Shorts.
+
+### Architecture Flow
+
+```mermaid
+flowchart LR
+    A["FactPack Pre-Filter (0 tok)"] --> B["AI StoryDirector (Gemini / OpenAI / Rule-Based)"]
+    B --> C["StoryTimeline JSON (4 Beats: Hook, Context, Analysis, Engagement)"]
+    C --> D["VoiceOverSynthesizer + Procedural SFX"]
+    C --> E["1080x1920 Programmatic Visual Templates"]
+    D --> F["TimelineComposer (FFmpeg Multi-Scene)"]
+    E --> F
+    F --> G["Tebar.app Draft / Publish"]
+```
+
+### 5 Content Formats
+
+| CLI `--format` | Schema Value (`StoryFormat`) | Visual Style & Narrative Focus |
+| :--- | :--- | :--- |
+| `breakdown` | `football_breakdown` | 2D Tactical Pitch animation & freeze-frame spotlight callouts. |
+| `context` | `context_behind_clip` | Licensed interview/press-conference clip + top context banner + original narration. |
+| `comparison` | `football_comparison` | Animated head-to-head player/club metric bars. |
+| `untold` | `untold_story` | Editorial journalism cards & Ken Burns parallax storytelling. |
+| `what_if` | `football_what_if` | Liga Indonesia promotion/relegation standings simulation & hypothetical narrative. |
+
+### Hybrid Token Efficiency
+
+* **~3,000–5,800 tokens/video vs ~60,000 naive multimodal tokens** (tracked in every output's `token_usage` report against `naive_multimodal_baseline_tokens = 60000`, achieving **>90% token savings**).
+* **Local Pre-Filtering (`FactPack`):** Metadata, candidate clips, and top comments are filtered locally (0 LLM tokens, capped by `AUTOCLIP_MAX_FACTPACK_TOKENS`, default `2500`) before invoking the LLM.
+* **2-Stage Smart Routing:** Lightweight `filter` stage runs only when context exceeds threshold, followed by the `writer` stage outputting validated 4-beat `StoryTimeline` JSON (`hook`, `context`, `analysis`, `engagement`).
+* **0-Token Offline Fallback (`rule_based`):** Works completely offline with deterministic Indonesian football templates when no LLM API key is configured or when `AUTOCLIP_LLM_PROVIDER=rule_based`.
+
+### Zero-API-Key Agent Mode (Recommended)
+
+When running AutoClip Studio from an AI coding agent (Antigravity, T3 Code, Cursor, Claude Code), **no external `GEMINI_API_KEY` or `OPENAI_API_KEY` is required**—the host AI agent acts directly as the Journalist & Story Director, paired with free Indonesian neural voice-overs (`edge-tts`: `id-ID-ArdiNeural` / `id-ID-GadisNeural`), procedural FFmpeg SFX, and 1080×1920 programmatic templates:
+
+```bash
+# 1. (Optional) Extract local YouTube signals into a compact FactPack (0 LLM tokens)
+uv run autoclip story prepare --url "https://www.youtube.com/watch?v=VIDEO_ID" --format context --out "./output/batch_story/fact_pack.json"
+
+# 2. Generate a 0-token 4-beat StoryTimeline skeleton, then customize narration & visual specs
+uv run autoclip story skeleton --format breakdown --club "Persija Jakarta" --out "./output/batch_story/story_script.json"
+
+# 3. Validate & auto-normalize timings, IDs, SFX, zoom cues, and layout limits
+uv run autoclip story validate "./output/batch_story/story_script.json" --fix
+
+# 4. Render locally with free Edge-TTS into 1080x1920 MP4
+uv run autoclip story render "./output/batch_story/story_script.json" --tts edge --out "./output/batch_story"
+```
+
+### Standalone CLI Usage Examples (Headless / Optional API Keys)
+
+```bash
+# 1. Generate a 4-beat StoryTimeline JSON (script + visual specs + token report)
+uv run autoclip story generate --topic "Gol telat Persija vs Persib di menit 89" --format breakdown --club "Persija Jakarta"
+
+# 2. Render an existing reviewed _script.json locally with TTS voice-over
+uv run autoclip story render ./output/story_xxx_script.json --tts auto
+
+# 3. End-to-end story run (generate + TTS + 1080x1920 templates + FFmpeg compose)
+uv run autoclip story run --topic "Reaksi pelatih PSM usai laga tandang" --format context --url "https://www.youtube.com/watch?v=VIDEO_ID" --club "PSM Makassar" --out "./output/batch_story"
+
+# 4. End-to-end story run with TikTok draft upload via Tebar.app
+uv run autoclip story run --topic "Klasemen Liga 1 jika poin tandang digandakan" --format what_if --club "PSM Makassar" --out "./output/batch_story" --tebar --tebar-target "ACCOUNT_ID_TIKTOK" --tebar-draft
+```
+
+### Environment Configuration Variables
+
+Configure these in `.env` or your shell environment (never commit real API keys):
+
+| Variable | Default | Description |
+| :--- | :--- | :--- |
+| `AUTOCLIP_LLM_PROVIDER` | `auto` | LLM backend: `auto`, `gemini`, `openai`, or `rule_based` (0-token offline). |
+| `GEMINI_API_KEY` | `""` | Google Gemini API key for `gemini` provider. |
+| `OPENAI_API_KEY` | `""` | OpenAI API key for `openai` LLM and/or OpenAI TTS. |
+| `AUTOCLIP_TTS_PROVIDER` | `auto` | Voice-over backend: `auto`, `edge` (Edge TTS), `openai`, or `synthetic`. |
+| `AUTOCLIP_TTS_VOICE` | `id-ID-ArdiNeural` | Default Edge TTS voice ID for Indonesian narration. |
+
+---
 
 ### 3. Kirim File Klip ke Perangkat Lain (Magic Wormhole P2P)
 Fitur bawaan untuk mentransfer video hasil render langsung ke HP, laptop, atau server lain secara aman dan terenkripsi peer-to-peer tanpa perlu flashdisk, cloud drive, atau kabel data:

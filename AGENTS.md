@@ -251,13 +251,69 @@ ffmpeg -hide_banner -v error -i "FILE_KLIP.mp4" -map 0:v -map 0:a -f null -
   commentary/hook, akun target, mode draft, status akhir/pending, dan lokasi file.
   Jangan menyatakan sukses final jika yang ada baru request diterima.
 
+## Workflow Next-Gen Tanpa API Key (AI Agent sebagai Sutradara & Jurnalis)
+
+Selain alur clipping v1.0 (`analyze`/`clip`), repo ini mendukung arsitektur **Zero-API-Key Agent-Native** untuk pipeline storytelling vertikal 9:16 (`autoclip story`) dengan 4 beat (`hook`, `context`, `analysis`, `engagement`). AI Agent (Antigravity / T3 Code / Cursor / Claude Code) bertindak langsung sebagai Jurnalis & Sutradara—tanpa memerlukan `GEMINI_API_KEY` maupun `OPENAI_API_KEY`, dan memakai `edge-tts` gratis (`id-ID-ArdiNeural` / `id-ID-GadisNeural`) + SFX prosedural FFmpeg + template Pillow 1080×1920.
+
+### 1. Urutan 4 Langkah Zero-Key untuk AI Agent
+
+```powershell
+# Step A (Opsional jika ada URL YouTube): ekstrak sinyal lokal ke FactPack (0 token LLM eksternal)
+uv run autoclip story prepare --url "YOUTUBE_URL" --format context --out "./output/BATCH/fact_pack.json"
+
+# Step B: buat skeleton StoryTimeline 4 beat (0 token), lalu AI Agent mengedit story_script.json
+uv run autoclip story skeleton --format breakdown --club "Persija Jakarta" --out "./output/BATCH/story_script.json"
+# -> Edit story_script.json: isi narasi tajam Bahasa Indonesia (~75-95 kata total untuk ~30-38 detik),
+#    fakta terverifikasi (JANGAN mengarang skor/statistik!), serta visual spec kustom.
+
+# Step C: validasi & normalisasi otomatis (--fix mengisi story_id, beat_id, sfx, zoom, durasi VO, total_duration)
+uv run autoclip story validate "./output/BATCH/story_script.json" --fix
+
+# Step D: render lokal dengan Edge-TTS gratis (nonaktifkan auto-publish sebelum review)
+$env:AUTOCLIP_TEBAR_AUTO_PUBLISH = 'false'
+uv run autoclip story render "./output/BATCH/story_script.json" --tts edge --out "./output/BATCH"
+```
+
+Setelah render, verifikasi hasil sebelum upload ke Tebar `--draft`:
+- Jalankan `ffprobe` dan `ffmpeg -hide_banner -v error -i "VIDEO.mp4" -map 0:v -map 0:a -f null -`.
+- Buat contact sheet representatif via `TacticalBoardRenderer.generate_contact_sheet(video_path, output_path)` untuk mengecek visual papan taktik, kartu editorial, dan subtitle.
+- (Mode headless tanpa AI Agent tetap tersedia lewat `autoclip story generate` / `autoclip story run` yang otomatis fallback ke `rule_based` jika tidak ada API key.)
+
+### 2. Peta Koordinat Papan Taktik 2D (`0–100`) & Safe-Zone
+
+Gunakan panduan ini saat menulis `tactical` (`TacticalSceneSpec`) di `story_script.json` tanpa perlu membaca source code:
+
+- **Sumbu `x` (horizontal, kiri ke kanan):** `0` sayap kiri → `50` tengah → `100` sayap kanan.
+  - Half-space kiri: `22–38` | Half-space kanan: `62–78`.
+- **Sumbu `y` (vertikal, atas ke bawah):** `0` gawang atas (lawan/serangan) → `18` kotak penalti atas → `50` garis tengah → `82` kotak penalti bawah → `100` gawang bawah (sendiri/bertahan).
+- **Batas teks aman (9:16 1080×1920):**
+  - `PlayerMarker.label`: maks **3–4 karakter** (`"CB"`, `"LB"`, `"6"`, `"9"`) agar tidak meluber dari lingkaran jersey.
+  - `on_screen_text`: maks **~50 karakter** (warning di >60 karakter).
+  - `editorial_card.headline`: maks **~85 karakter** (warning di >95 karakter); `tactical.headline`: maks **~60 karakter** (warning di >65 karakter).
+- **Pilihan suara gratis Edge-TTS Bahasa Indonesia:**
+  - `id-ID-ArdiNeural` (pria tegas, default)
+  - `id-ID-GadisNeural` (wanita jurnalis)
+
+### 3. Aturan Fact-Grounding & Upload Draft
+
+- **Jangan mengarang fakta**: dilarang mengarang skor pertandingan, menit gol, nama pemain, kartu merah, atau statistik klub/pemain yang tidak ada di sumber.
+- Jika user menyediakan catatan riset atau data statistik terverifikasi, teruskan melalui `--notes-file` atau `--stats-file` saat menjalankan `autoclip story prepare` / `generate` / `run`.
+- Untuk format `context` (`context_behind_clip`), pastikan klip sumber berlisensi/diizinkan dan `source_url` valid (atau berikan `--source-video` lokal saat `validate` / `render`); jika keduanya kosong, `validate` otomatis menurunkan `video_clip` menjadi `editorial_card`.
+- Untuk upload ke TikTok draft, gunakan aturan Tebar di atas (`--tebar --tebar-target "ACCOUNT_ID_TIKTOK" --tebar-draft` atau `autoclip tebar post ... --draft`). Jangan beralih ke mode publik jika draft gagal.
+
 ## Peta kode
 
-- `autoclip/cli.py`: argumen CLI, orchestration, upload sesudah render.
-- `autoclip/core/config.py`, `models.py`: konfigurasi dan model job/klip.
+- `autoclip/cli.py`: argumen CLI (`analyze`, `clip`, `story` [`prepare`, `skeleton`, `validate`, `generate`, `render`, `run`], `send`, `tebar`), orchestration, upload sesudah render.
+- `autoclip/core/config.py`, `models.py`: konfigurasi dan model job/klip/story (`AUTOCLIP_LLM_*`, `AUTOCLIP_TTS_*`).
 - `autoclip/extractors/`: yt-dlp, caption, heatmap, komentar, audio.
 - `autoclip/engine/`: scoring, pemilihan kandidat, deduplikasi.
-- `autoclip/pipeline/orchestrator.py`: analisis dan batch render.
+- `autoclip/pipeline/orchestrator.py`: analisis dan batch render klip v1.0.
+- `autoclip/pipeline/story_orchestrator.py`: orchestrator pipeline AI Football Storytelling (`story generate`, `story render`, `story run`).
+- `autoclip/story/`: schema `StoryTimeline`, `FactPack`, `SceneBeat`, `StoryFormat`, dan `TokenUsageReport`.
+- `autoclip/director/`: `AgentStoryHelper` (`agent_workflow.py`), `FactPack` pre-filter (`context_packager.py`), LLM client (`llm_client.py`), dan `StoryDirector` (`script_director.py`).
+- `autoclip/templates/`: renderer kanvas 1080×1920 (`tactical_board.py`, `stat_comparison.py`, `context_card.py`, `palette.py`).
+- `autoclip/tts/`: `VoiceOverSynthesizer` (`synthesizer.py`) dan procedural SFX (`sfx_generator.py`).
+- `autoclip/composer/`: komposer multi-scene FFmpeg & subtitle cerita (`story_subtitles.py`).
 - `autoclip/processor/`: download segmen, filter FFmpeg, ASS subtitle.
 - `autoclip/integrations/tebar.py`: akun, upload media, post dan draft.
-- `tests/`: pengujian algoritma dan integrasi menggunakan mocks.
+- `tests/`: pengujian algoritma, director, template, TTS/SFX, dan integrasi menggunakan mocks.
