@@ -1,6 +1,6 @@
 # Design: Improving Highlight Selection for Edited Gameplay
 
-**Status:** Phase 0 implemented (see §10) — Phases 1–3 pending review
+**Status:** Phase 0, Phase 1, and Phase 2 implemented (see §10 & §11) — Phases 3a–3b pending review
 **Target version:** Local-only, deterministic, no LLM / no cloud API
 **Tool shape:** Fire-and-forget batch CLI (must stay that way)
 
@@ -337,8 +337,50 @@ confirming §6 compatibility.
 
 - §9.1 ground truth — **still blocking** confident tuning of the flatness thresholds,
   which are currently reasoned defaults (`0.25` range, `0.20` prominence ratio).
-- §4.2 `min_separation` — not implemented; belongs with Phase 1.
-- Phases 1, 2, 3a, 3b — untouched.
+- Phases 3a, 3b — pending review.
+
+---
+
+## 11. Implementation Log — Phase 1 & Phase 2 (Shipped)
+
+Implemented on the current branch. `DESIGN.md` §2.3, §2.6, §3 (Phase 1, Phase 2), and §4.2 are addressed.
+
+### Files changed / added
+
+| File | Change |
+|---|---|
+| `autoclip/engine/signal_processing.py` | Added `calculate_time_scaled_params` (§Phase 1) |
+| `autoclip/engine/deduplicator.py` | Added `min_separation` with progressive relaxation (§4.2) |
+| `autoclip/engine/audio_analyzer.py` | **New** — single-pass FFmpeg RMS & silence detection, window scoring, audio peak detection (§Phase 2) |
+| `autoclip/extractors/audio_extractor.py` | **New** — selective audio track download via yt-dlp and analysis coordinator |
+| `autoclip/core/models.py` | Added `AudioSample`, `SilenceInterval`, `AudioAnalysisResult`, `audio_score` in breakdown |
+| `autoclip/core/config.py` | Peak scaling & separation settings, audio analysis weights (0.35 audio, 0.25 heatmap, etc.) |
+| `autoclip/engine/scoring.py` | Integrated time scaling, audio scoring, pro-rata weight redistribution, audio-led flat curve routing |
+| `autoclip/extractors/youtube.py` | Integrated `AudioExtractor` with graceful fallback |
+| `autoclip/pipeline/orchestrator.py` | Wired audio analysis through `analyze` and `run_pipeline` |
+| `autoclip/cli.py` | Added `--no-audio` flag and audio status reporting in terminal UI |
+| `tests/test_phase1_time_scaling.py` | **New** — 5 tests covering time-scaled parameters and separation |
+| `tests/test_phase2_audio_analysis.py` | **New** — 7 tests covering audio parsing, step-edge delta, scoring, redistribution, and synthetic FFmpeg execution |
+
+### What changed in Phase 1 (Time-based Recalibration)
+
+- `moving_average` and `find_peaks` convert desired seconds (`peak_smoothing_seconds = 12.0s`, `peak_min_distance_seconds = 10.0s`) to bucket indices at the call boundary based on `video_duration / bucket_count`.
+- `min_prominence` scales dynamically with the curve's own `dynamic_range` (default ratio `0.15`).
+- Identical synthetic curves at 20 min and 40 min yield comparable peak counts without over-smoothing.
+- `suppress_overlapping_candidates` enforces `min_separation_seconds = 90.0s`. If fewer than `target_count` clips survive, it progressively relaxes the separation threshold down to 0 to prevent silent under-delivery.
+
+### What changed in Phase 2 (Audio Excitement Analysis)
+
+- Single FFmpeg pass over audio: `aresample=16000,highpass=f=80,asetnsamples=n=8000:p=0,astats=metadata=1:reset=1,ametadata=print:key=lavfi.astats.Overall.RMS_level,silencedetect=noise=-35dB:d=0.8`.
+- Evaluates `rms_norm` (sustained action), `rms_delta` (loudness onset transitions), and `silence_intervals` (dramatic payoff pauses).
+- Weights updated: Audio 0.35, Heatmap 0.25, Transcript 0.15, Speech 0.10, Comments 0.10, Chapters 0.05.
+- Pro-rata redistribution: when audio is unavailable or disabled via `--no-audio`, the 0.35 audio weight is redistributed across the remaining signals so composite scores are not deflated.
+- Architectural inversion: when heatmap is flat or missing, excitation peaks from audio drive candidate selection.
+
+### Test status
+
+`44 passed` (32 pre-existing plus 12 new tests in `test_phase1_time_scaling.py` and `test_phase2_audio_analysis.py`).
+All tests pass in ~0.55s.
 
 ---
 

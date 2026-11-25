@@ -2,6 +2,8 @@
 
 > **Automated Multi-Signal YouTube Highlight Detection & 9:16 Vertical Video Clipper**
 
+Panduan untuk AI yang menjalankan repo ini: [AGENTS.md](AGENTS.md) — setup, render, review, dan pengiriman draft TikTok.
+
 AutoClip Studio is an enterprise-grade engine designed to automate the process of converting long-form YouTube videos into high-engagement **Shorts, TikToks, and Instagram Reels**. 
 
 Equipped with modern Python project tooling managed entirely by **[Astral uv](https://github.com/astral-sh/uv)** for near-instant package resolution, reproducible builds, and seamless execution.
@@ -88,6 +90,12 @@ Untuk kemudahan operasional harian tanpa perlu mengingat parameter panjang:
 # Langsung render 1 klip terbaik:
 .\clip.ps1 "https://www.youtube.com/watch?v=VIDEO_ID"
 
+# Langsung render dan kirim via Wormhole setelah selesai:
+.\clip.ps1 "https://www.youtube.com/watch?v=VIDEO_ID" -Wormhole
+
+# Hanya kirim file klip yang sudah ada via Wormhole:
+.\clip.ps1 -Send
+
 # Hanya analisis momen tanpa render:
 .\clip.ps1 "https://www.youtube.com/watch?v=VIDEO_ID" -AnalyzeOnly
 ```
@@ -102,6 +110,12 @@ chmod +x clip.sh
 
 # Langsung render 1 klip terbaik:
 ./clip.sh "https://www.youtube.com/watch?v=VIDEO_ID"
+
+# Langsung render dan kirim via Wormhole setelah selesai:
+./clip.sh "https://www.youtube.com/watch?v=VIDEO_ID" -W
+
+# Hanya kirim file klip yang sudah ada via Wormhole:
+./clip.sh --send
 
 # Hanya analisis momen tanpa render:
 ./clip.sh "https://www.youtube.com/watch?v=VIDEO_ID" -A
@@ -137,7 +151,79 @@ uv run autoclip clip "https://www.youtube.com/watch?v=VIDEO_ID" --top 3 --aspect
 * `--json`: Mengeluarkan output dalam format JSON mentah (cocok untuk integrasi Telegram Bot / Backend).
 * `--no-subs`: Menonaktifkan pembakaran subtitle pada video.
 * `--no-loudnorm`: Menonaktifkan normalisasi volume audio.
+* `--no-audio`: Menonaktifkan analisis audio fisik FFmpeg.
+* `--wormhole`: Langsung kirim hasil klip via Magic Wormhole setelah selesai render.
+* `--qr`: Menampilkan kode QR di terminal agar mudah di-scan dari HP.
 * `--out <path>`: Direktori tujuan file MP4 (default: `./output`).
+
+### 3. Kirim File Klip ke Perangkat Lain (Magic Wormhole P2P)
+Fitur bawaan untuk mentransfer video hasil render langsung ke HP, laptop, atau server lain secara aman dan terenkripsi peer-to-peer tanpa perlu flashdisk, cloud drive, atau kabel data:
+
+```bash
+# Kirim klip video MP4 terbaru yang ada di folder ./output:
+uv run autoclip send
+
+# Kirim klip dengan menampilkan QR Code di terminal (mudah di-scan di HP):
+uv run autoclip send --qr
+
+# Kirim seluruh folder output (semua klip sekaligus):
+uv run autoclip send --all
+
+# Kirim file tertentu secara spesifik:
+uv run autoclip send ./output/clip_01_30s.mp4
+```
+
+#### Cara Menerima di Perangkat Tujuan:
+1. Di komputer / laptop tujuan, jalankan:
+   ```bash
+   wormhole receive <kode-yang-muncul>
+   ```
+2. Atau di HP Android/iOS, gunakan aplikasi **Wormhole** / terminal lalu masukkan kode (misal: `7-guitarist-revenge`) atau scan QR code yang tampil di terminal.
+
+### 4. Publikasi Otomatis ke Media Sosial via [Tebar.app](https://docs.tebar.app) 🌐
+Integrasi resmi dengan platform manajemen & otomasi media sosial **Tebar.app** untuk mendistribusikan klip video vertikal (TikTok, Instagram Reels, YouTube Shorts, Threads, Facebook Page, X) secara instan atau terjadwal.
+
+#### Setup API Key:
+Dapatkan API Key di dashboard [Tebar.app](https://docs.tebar.app):
+```bash
+# Linux / macOS:
+export TEBAR_API_KEY="tb_live_..."
+
+# Windows PowerShell:
+$env:TEBAR_API_KEY="tb_live_..."
+```
+*(Atau simpan di file `.env`: `TEBAR_API_KEY=tb_live_...`)*
+
+#### Perintah CLI Tebar:
+```bash
+# 1. Cek akun sosial media yang sudah terhubung di Tebar:
+uv run autoclip tebar accounts
+
+# 2. Upload video klip ke Media Library Tebar (tanpa langsung posting):
+uv run autoclip tebar upload ./output/clip_01.mp4
+
+# 3. Publikasikan klip terbaru ke semua akun sosial media:
+uv run autoclip tebar post --latest --caption "Highlight seru hari ini! 🔥 #shorts #fyp"
+
+# 4. Jadwalkan publikasi untuk waktu tertentu (ISO 8601):
+uv run autoclip tebar post ./output/clip_01.mp4 --caption "Momen epik" --schedule "2026-11-20T10:00:00Z"
+
+# 5. Posting ke akun spesifik saja (berdasarkan Account ID dari perintah accounts):
+uv run autoclip tebar post --latest --target "acc_tiktok_123,acc_reels_456"
+```
+
+#### Otomatis Posting Saat Render Klip Selesai:
+Cukup tambahkan flag `--tebar` (atau `-Tebar` di PowerShell / `-T` di Bash):
+```bash
+# Menggunakan CLI langsung:
+uv run autoclip clip "https://www.youtube.com/watch?v=VIDEO_ID" --top 1 --tebar
+
+# Menggunakan PowerShell Runner:
+.\clip.ps1 "https://www.youtube.com/watch?v=VIDEO_ID" -Tebar -TebarCaption "Momen seru! #fyp"
+
+# Menggunakan Bash Runner:
+./clip.sh "https://www.youtube.com/watch?v=VIDEO_ID" --tebar --tebar-caption "Momen seru! #fyp"
+```
 
 ---
 
@@ -161,7 +247,15 @@ for cand in job_analysis.candidates:
 # 2. Render Klip
 config = ClipperConfig(top_clips_count=1, output_dir="./output")
 job_render = orchestrator.run_pipeline("https://www.youtube.com/watch?v=VIDEO_ID", config=config)
-print("File tersimpan:", job_render.rendered_clips[0].file_path)
+clip_file = job_render.rendered_clips[0].file_path
+print("File tersimpan:", clip_file)
+
+# 3. Publikasikan ke Media Sosial via Tebar.app
+from autoclip.integrations.tebar import TebarClient
+tebar = TebarClient()
+if tebar.is_configured():
+    res = tebar.publish_clip(file_path=clip_file, caption="Highlight Momen Terpilih! 🔥")
+    print("Post ID di Tebar:", res["post"]["id"])
 ```
 
 ### 2. Integrasi via CLI Subprocess (Node.js, Go, PHP, Bash)
