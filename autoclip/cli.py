@@ -1,6 +1,7 @@
 """Command Line Interface for AutoClip Studio with Rich terminal UI."""
 
 import sys
+import json
 import argparse
 from pathlib import Path
 from typing import Optional
@@ -18,12 +19,16 @@ from rich.progress import Progress, SpinnerColumn, TextColumn
 from autoclip import __version__
 from autoclip.core.config import get_settings
 from autoclip.core.models import ClipperConfig, AspectRatio, RenderMode
+from autoclip.director.agent_workflow import AgentStoryHelper
 from autoclip.pipeline.orchestrator import PipelineOrchestrator
+from autoclip.pipeline.story_orchestrator import StoryOrchestrator
 from autoclip.processor.wormhole_sender import WormholeSender
 from autoclip.integrations.tebar import TebarClient, TebarAPIError
+from autoclip.story.models import StoryTimeline
 
 console = Console()
 orchestrator = PipelineOrchestrator()
+story_orchestrator = StoryOrchestrator()
 settings = get_settings()
 
 
@@ -370,6 +375,453 @@ def cmd_tebar(args):
             sys.exit(1)
 
 
+def _load_story_inputs(args) -> tuple[Optional[str], Optional[dict]]:
+    """Load optional --notes-file and --stats-file inputs for story generation."""
+    extra_notes: Optional[str] = None
+    if getattr(args, "notes_file", None):
+        notes_path = Path(args.notes_file)
+        if not notes_path.is_file():
+            console.print(f"[bold red]Notes file not found:[/bold red] {notes_path}")
+            sys.exit(1)
+        extra_notes = notes_path.read_text(encoding="utf-8")
+
+    stats_payload: Optional[dict] = None
+    if getattr(args, "stats_file", None):
+        stats_path = Path(args.stats_file)
+        if not stats_path.is_file():
+            console.print(f"[bold red]Stats file not found:[/bold red] {stats_path}")
+            sys.exit(1)
+        stats_payload = json.loads(stats_path.read_text(encoding="utf-8"))
+
+    return extra_notes, stats_payload
+
+
+def _print_token_usage_table(token_usage) -> None:
+    """Render a dedicated Rich table showing token usage and savings vs 60k baseline."""
+    tok_table = Table(
+        title="Token Usage & Savings vs 60k Naive Baseline",
+        show_header=True,
+        header_style="bold cyan",
+    )
+    tok_table.add_column("Prompt", justify="right")
+    tok_table.add_column("Completion", justify="right")
+    tok_table.add_column("Total Tokens", justify="right", style="bold")
+    tok_table.add_column("Est. Cost USD", justify="right", style="green")
+    tok_table.add_column("Savings vs 60k Naive Baseline", justify="right", style="bold green")
+    tok_table.add_row(
+        f"{token_usage.prompt_tokens:,}",
+        f"{token_usage.completion_tokens:,}",
+        f"{token_usage.total_tokens:,}",
+        f"${token_usage.estimated_cost_usd:.6f}",
+        f"{token_usage.savings_percentage:.2f}%",
+    )
+    console.print(tok_table)
+
+
+def _publish_story_to_tebar(args, video_path: str, default_caption: str) -> None:
+    """Publish a rendered story video to Tebar.app when --tebar is enabled."""
+    if not getattr(args, "tebar", False):
+        return
+    console.print("[bold cyan]🌐 Publishing rendered story to Tebar.app...[/bold cyan]")
+    tebar = TebarClient()
+    if not tebar.is_configured():
+        console.print("[bold red]Tebar Error:[/bold red] TEBAR_API_KEY environment variable is not set.")
+        console.print("Please set your API key: [yellow]export TEBAR_API_KEY=\"tb_live_...\"[/yellow]")
+        return
+
+    raw_targets = getattr(args, "tebar_target", None)
+    targets = [t.strip() for t in raw_targets.split(",") if t.strip()] if raw_targets else None
+    schedule_time = getattr(args, "tebar_schedule", None)
+    is_draft = getattr(args, "tebar_draft", False)
+    caption = getattr(args, "tebar_caption", None) or default_caption
+
+    try:
+        res = tebar.publish_clip(
+            file_path=video_path,
+            caption=caption,
+            target_account_ids=targets,
+            scheduled_at=schedule_time,
+            as_draft=is_draft,
+        )
+        post_id = res.get("post", {}).get("id", "N/A")
+        status = res.get("post", {}).get("status", "queued")
+        console.print(
+            f"  [bold green]✓ {'Draft saved' if is_draft else 'Published/Scheduled'} successfully![/bold green] "
+            f"Post ID: [cyan]{post_id}[/cyan] (Status: [yellow]{status}[/yellow])"
+        )
+    except Exception as e:
+        console.print(f"  [bold red]✗ Failed to publish story:[/bold red] {e}")
+
+
+def _slugify(text: str) -> str:
+    """Create a short filesystem-safe slug for output filenames."""
+    cleaned = "".join(ch.lower() if ch.isalnum() else "_" for ch in text).strip("_")
+    while "__" in cleaned:
+        cleaned = cleaned.replace("__", "_")
+    return cleaned[:40].strip("_")
+
+
+def cmd_story_prepare(args):
+    """Extracts local YouTube signals into a token-budgeted FactPack JSON (0 LLM calls)."""
+    if not args.topic and not args.url:
+        console.print("[bold red]Error:[/bold red] Either --topic or --url must be provided.")
+        sys.exit(1)
+
+    extra_notes, stats_payload = _load_story_inputs(args)
+    fact_pack = AgentStoryHelper.prepare_fact_pack(
+        topic=args.topic or "",
+        story_format=args.format,
+        video_url=args.url,
+        club_focus=args.club,
+        extra_notes=extra_notes,
+        stats_payload=stats_payload,
+        sub_lang=args.sub_lang,
+    )
+
+    out_arg = Path(args.out)
+    if out_arg.suffix.lower() == ".json":
+        out_path = out_arg
+    else:
+        slug = _slugify(fact_pack.topic)
+        filename = f"{slug}_fact_pack.json" if slug else "fact_pack.json"
+        out_path = out_arg / filename
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(fact_pack.model_dump_json(indent=2), encoding="utf-8")
+
+    if args.json:
+        print(fact_pack.model_dump_json(indent=2))
+        return
+
+    console.print(
+        Panel(
+            f"[bold green]✓ FactPack Prepared (0 LLM tokens)[/bold green]\n"
+            f"[dim]Topic:[/dim] [bold]{fact_pack.topic}[/bold]\n"
+            f"[dim]Format:[/dim] {fact_pack.format.value} | [dim]Club:[/dim] {fact_pack.club_focus or '-'}\n"
+            f"[dim]Candidates:[/dim] [cyan]{len(fact_pack.candidate_clips)}[/cyan] | "
+            f"[dim]Comments:[/dim] [cyan]{len(fact_pack.top_comments)}[/cyan] | "
+            f"[dim]Chapters:[/dim] [cyan]{len(fact_pack.chapters)}[/cyan]\n"
+            f"[dim]Est. Input Tokens:[/dim] [bold yellow]{fact_pack.estimated_input_tokens}[/bold yellow]\n"
+            f"[dim]Saved To:[/dim] [underline]{out_path}[/underline]",
+            expand=False,
+        )
+    )
+
+
+def cmd_story_skeleton(args):
+    """Generates a 0-token StoryTimeline JSON skeleton ready for AI agent customization."""
+    timeline = AgentStoryHelper.build_skeleton(
+        story_format=args.format,
+        topic=args.topic,
+        club_focus=args.club,
+        source_url=args.url,
+        target_duration=args.target_dur,
+    )
+
+    out_arg = Path(args.out)
+    out_path = (
+        out_arg
+        if out_arg.suffix.lower() == ".json"
+        else (out_arg / f"{timeline.story_id}_skeleton.json")
+    )
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(timeline.model_dump_json(indent=2), encoding="utf-8")
+
+    if args.json:
+        print(timeline.model_dump_json(indent=2))
+        return
+
+    console.print(
+        Panel(
+            f"[bold green]✓ Story Skeleton Generated (0 LLM tokens)[/bold green]\n"
+            f"[dim]Story ID:[/dim] [cyan]{timeline.story_id}[/cyan]\n"
+            f"[dim]Format:[/dim] {timeline.format.value} | [dim]Club:[/dim] {timeline.club_focus or '-'}\n"
+            f"[dim]Beats:[/dim] {len(timeline.beats)} | [dim]Est. Duration:[/dim] {timeline.total_duration:.1f}s\n"
+            f"[dim]Saved To:[/dim] [underline]{out_path}[/underline]",
+            expand=False,
+        )
+    )
+
+
+def cmd_story_validate(args):
+    """Validates and optionally normalizes (--fix) an agent-authored StoryTimeline JSON."""
+    script_path = Path(args.script_json)
+    if not script_path.is_file():
+        if args.json:
+            print(json.dumps({"valid": False, "error": f"Script JSON not found: {script_path}"}, indent=2))
+        else:
+            console.print(f"[bold red]Script JSON not found:[/bold red] {script_path}")
+        sys.exit(1)
+
+    try:
+        timeline, warnings = AgentStoryHelper.validate_and_normalize(
+            script_path,
+            has_local_source_video=bool(getattr(args, "source_video", None)),
+        )
+    except Exception as exc:
+        if args.json:
+            print(json.dumps({"valid": False, "error": str(exc)}, indent=2))
+        else:
+            console.print(f"[bold red]✗ Validation Failed:[/bold red] {exc}")
+        sys.exit(1)
+
+    if args.fix:
+        script_path.write_text(timeline.model_dump_json(indent=2), encoding="utf-8")
+
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "valid": True,
+                    "fixed": bool(args.fix),
+                    "warnings": warnings,
+                    "timeline": timeline.model_dump(mode="json"),
+                },
+                indent=2,
+            )
+        )
+        return
+
+    status_label = "[bold green]✓ Valid StoryTimeline[/bold green]"
+    if args.fix:
+        status_label += " [cyan](normalized & saved via --fix)[/cyan]"
+
+    console.print(
+        Panel(
+            f"{status_label}\n"
+            f"[dim]Story ID:[/dim] [cyan]{timeline.story_id}[/cyan] | "
+            f"[dim]Format:[/dim] {timeline.format.value} | "
+            f"[dim]Total Duration:[/dim] {timeline.total_duration:.1f}s",
+            expand=False,
+        )
+    )
+
+    beat_table = Table(title="Beat Validation & VO Estimate", show_header=True, header_style="bold magenta")
+    beat_table.add_column("Beat ID", style="cyan")
+    beat_table.add_column("Role", width=12)
+    beat_table.add_column("Visual", style="green", width=16)
+    beat_table.add_column("Words", justify="right", width=7)
+    beat_table.add_column("Est. VO", justify="right", width=9)
+    beat_table.add_column("Target Dur", justify="right", width=10)
+
+    for beat in timeline.beats:
+        words = len(beat.narration.split())
+        est_vo = AgentStoryHelper.estimate_vo_seconds(beat.narration)
+        beat_table.add_row(
+            beat.beat_id,
+            beat.role.value,
+            beat.visual_kind.value,
+            str(words),
+            f"{est_vo:.1f}s",
+            f"{beat.target_duration:.1f}s",
+        )
+    console.print(beat_table)
+
+    if warnings:
+        console.print(f"\n[bold yellow]⚠ Layout & Broadcast Warnings ({len(warnings)}):[/bold yellow]")
+        for w in warnings:
+            console.print(f"  • [yellow]{w}[/yellow]")
+    else:
+        console.print("\n[green]✓ No layout or broadcast warnings.[/green]")
+
+
+def cmd_story_generate(args):
+    """Generates a StoryTimeline script JSON from topic/URL and optional notes/stats."""
+    if not args.topic and not args.url:
+        console.print("[bold red]Error:[/bold red] Either --topic or --url must be provided.")
+        sys.exit(1)
+
+    extra_notes, stats_payload = _load_story_inputs(args)
+
+    if args.json:
+        timeline = story_orchestrator.generate_script(
+            topic=args.topic or "",
+            story_format=args.format,
+            video_url=args.url,
+            club_focus=args.club,
+            extra_notes=extra_notes,
+            stats_payload=stats_payload,
+            llm_provider=args.llm_provider,
+            target_duration=args.target_dur,
+            sub_lang=args.sub_lang,
+        )
+        out_arg = Path(args.out)
+        script_path = out_arg if out_arg.suffix.lower() == ".json" else (out_arg / f"{timeline.story_id}_script.json")
+        script_path.parent.mkdir(parents=True, exist_ok=True)
+        script_path.write_text(timeline.model_dump_json(indent=2), encoding="utf-8")
+        print(timeline.model_dump_json(indent=2))
+        return
+
+    console.print(Panel(f"[bold cyan]AutoClip Studio v{__version__}[/bold cyan] - AI Football Story Director", expand=False))
+
+    with Progress(SpinnerColumn(), TextColumn("[progress.description]{task.description}"), transient=True) as progress:
+        progress.add_task(description="Generating StoryTimeline script...", total=None)
+        timeline = story_orchestrator.generate_script(
+            topic=args.topic or "",
+            story_format=args.format,
+            video_url=args.url,
+            club_focus=args.club,
+            extra_notes=extra_notes,
+            stats_payload=stats_payload,
+            llm_provider=args.llm_provider,
+            target_duration=args.target_dur,
+            sub_lang=args.sub_lang,
+        )
+
+    out_arg = Path(args.out)
+    script_path = out_arg if out_arg.suffix.lower() == ".json" else (out_arg / f"{timeline.story_id}_script.json")
+    script_path.parent.mkdir(parents=True, exist_ok=True)
+    script_path.write_text(timeline.model_dump_json(indent=2), encoding="utf-8")
+
+    console.print(
+        Panel(
+            f"[bold green]✓ Story Script Generated[/bold green]\n"
+            f"[dim]Story ID:[/dim] [cyan]{timeline.story_id}[/cyan]\n"
+            f"[dim]Title:[/dim] [bold]{timeline.title}[/bold]\n"
+            f"[dim]Format:[/dim] {timeline.format.value} | [dim]Club:[/dim] {timeline.club_focus or '-'} | "
+            f"[dim]Est. Duration:[/dim] {timeline.total_duration:.1f}s\n"
+            f"[dim]Saved To:[/dim] [underline]{script_path}[/underline]",
+            expand=False,
+        )
+    )
+
+    beat_table = Table(title="Story Beats (4-Beat Narrative Arc)", show_header=True, header_style="bold magenta")
+    beat_table.add_column("Role", style="cyan", width=12)
+    beat_table.add_column("Visual", style="green", width=16)
+    beat_table.add_column("Target Dur", justify="right", width=10)
+    beat_table.add_column("SFX", width=10)
+    beat_table.add_column("On-Screen Text", style="bold")
+    beat_table.add_column("VO Narration", style="italic")
+
+    for beat in timeline.beats:
+        beat_table.add_row(
+            beat.role.value,
+            beat.visual_kind.value,
+            f"{beat.target_duration:.1f}s",
+            beat.sfx.value,
+            beat.on_screen_text,
+            beat.narration or "(source audio)",
+        )
+    console.print(beat_table)
+    _print_token_usage_table(timeline.token_usage)
+
+
+def cmd_story_render(args):
+    """Renders a saved StoryTimeline JSON file into a 1080x1920 broadcast MP4."""
+    script_path = Path(args.script_json)
+    if not script_path.is_file():
+        console.print(f"[bold red]Script JSON not found:[/bold red] {script_path}")
+        sys.exit(1)
+
+    timeline = StoryTimeline.model_validate_json(script_path.read_text(encoding="utf-8"))
+
+    if args.json:
+        result = story_orchestrator.render_story(
+            timeline=timeline,
+            output_dir=args.out,
+            source_video_path=args.source_video,
+            tts_provider=args.tts,
+            voice_id=args.voice,
+            preset=args.preset,
+            video_bitrate=args.bitrate,
+            enable_subtitles=not args.no_subs,
+            enable_loudnorm=not args.no_loudnorm,
+        )
+        print(result.model_dump_json(indent=2))
+        return
+
+    console.print(Panel(f"[bold cyan]AutoClip Studio v{__version__}[/bold cyan] - Story Video Renderer", expand=False))
+    with Progress(SpinnerColumn(), TextColumn("[progress.description]{task.description}"), transient=True) as progress:
+        progress.add_task(description=f"Synthesizing VO & composing {timeline.story_id}...", total=None)
+        result = story_orchestrator.render_story(
+            timeline=timeline,
+            output_dir=args.out,
+            source_video_path=args.source_video,
+            tts_provider=args.tts,
+            voice_id=args.voice,
+            preset=args.preset,
+            video_bitrate=args.bitrate,
+            enable_subtitles=not args.no_subs,
+            enable_loudnorm=not args.no_loudnorm,
+        )
+
+    mb = result.file_size_bytes / (1024 * 1024)
+    console.print(
+        f"\n[bold green]✓ Story Rendered Successfully![/bold green] "
+        f"({result.duration:.1f}s | {mb:.2f} MB)\n"
+        f"  Video: [underline]{result.video_path}[/underline]\n"
+        f"  Manifest: [underline]{result.manifest_path}[/underline]"
+    )
+    _publish_story_to_tebar(args, result.video_path, result.social_caption)
+
+
+def cmd_story_run(args):
+    """Generates a StoryTimeline and renders it end-to-end into a 9:16 MP4."""
+    if not args.topic and not args.url:
+        console.print("[bold red]Error:[/bold red] Either --topic or --url must be provided.")
+        sys.exit(1)
+
+    extra_notes, stats_payload = _load_story_inputs(args)
+
+    if args.json:
+        result = story_orchestrator.run_story(
+            topic=args.topic or "",
+            story_format=args.format,
+            output_dir=args.out,
+            video_url=args.url,
+            source_video_path=args.source_video,
+            club_focus=args.club,
+            extra_notes=extra_notes,
+            stats_payload=stats_payload,
+            llm_provider=args.llm_provider,
+            tts_provider=args.tts,
+            voice_id=args.voice,
+            target_duration=args.target_dur,
+            sub_lang=args.sub_lang,
+            preset=args.preset,
+            video_bitrate=args.bitrate,
+            enable_subtitles=not args.no_subs,
+            enable_loudnorm=not args.no_loudnorm,
+        )
+        print(result.model_dump_json(indent=2))
+        return
+
+    console.print(Panel(f"[bold cyan]AutoClip Studio v{__version__}[/bold cyan] - AI Football Storytelling Pipeline", expand=False))
+    with Progress(SpinnerColumn(), TextColumn("[progress.description]{task.description}"), transient=True) as progress:
+        progress.add_task(description="Directing script, synthesizing VO, & composing 9:16 video...", total=None)
+        result = story_orchestrator.run_story(
+            topic=args.topic or "",
+            story_format=args.format,
+            output_dir=args.out,
+            video_url=args.url,
+            source_video_path=args.source_video,
+            club_focus=args.club,
+            extra_notes=extra_notes,
+            stats_payload=stats_payload,
+            llm_provider=args.llm_provider,
+            tts_provider=args.tts,
+            voice_id=args.voice,
+            target_duration=args.target_dur,
+            sub_lang=args.sub_lang,
+            preset=args.preset,
+            video_bitrate=args.bitrate,
+            enable_subtitles=not args.no_subs,
+            enable_loudnorm=not args.no_loudnorm,
+        )
+
+    mb = result.file_size_bytes / (1024 * 1024)
+    console.print(
+        f"\n[bold green]✓ Story Pipeline Completed![/bold green] "
+        f"({result.duration:.1f}s | {mb:.2f} MB)\n"
+        f"  Story ID: [cyan]{result.story_id}[/cyan] ({result.format.value})\n"
+        f"  Video: [underline]{result.video_path}[/underline]\n"
+        f"  Script: [underline]{result.script_path}[/underline]\n"
+        f"  Manifest: [underline]{result.manifest_path}[/underline]"
+    )
+    _print_token_usage_table(result.token_usage)
+    _publish_story_to_tebar(args, result.video_path, result.social_caption)
+
+
 def main():
     parser = argparse.ArgumentParser(description="AutoClip Studio - Enterprise YouTube Highlight & Clipping Engine")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -446,6 +898,110 @@ def main():
     p_tb_post.add_argument("--schedule", "-s", help="Schedule time in ISO 8601 format (e.g. 2026-11-20T10:00:00Z)")
     p_tb_post.add_argument("--draft", action="store_true", help="Save/upload post as draft (e.g. Creator Inbox draft on TikTok)")
     p_tb_post.set_defaults(func=cmd_tebar)
+
+    # Story Command (Next-Gen AI Football Storytelling)
+    story_format_choices = [
+        "breakdown",
+        "context",
+        "comparison",
+        "untold",
+        "what_if",
+        "football_breakdown",
+        "context_behind_clip",
+        "football_comparison",
+        "untold_story",
+        "football_what_if",
+    ]
+    preset_choices = ["ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow"]
+
+    def _add_story_generate_args(p: argparse.ArgumentParser) -> None:
+        p.add_argument("--topic", help="Football story topic/headline (optional if --url is provided)")
+        p.add_argument("--format", choices=story_format_choices, default="breakdown", help="Storytelling format (default: breakdown)")
+        p.add_argument("--url", help="Optional YouTube URL for Context Behind the Clip / signal pre-filtering")
+        p.add_argument("--club", help="Optional club focus (e.g. 'Persija Jakarta', 'PSM Makassar')")
+        p.add_argument("--notes-file", help="Optional path to .txt/.md match notes")
+        p.add_argument("--stats-file", help="Optional path to .json stats payload")
+        p.add_argument("--llm-provider", choices=["auto", "gemini", "openai", "rule_based"], default=settings.llm_provider, help="LLM director provider")
+        p.add_argument("--target-dur", type=float, default=settings.story_target_duration, help=f"Target duration in seconds (default: {settings.story_target_duration})")
+        p.add_argument("--sub-lang", default=settings.default_sub_lang, help=f"Preferred subtitle/story language (default: '{settings.default_sub_lang}')")
+
+    def _add_story_render_args(p: argparse.ArgumentParser) -> None:
+        p.add_argument("--source-video", help="Optional local MP4 source video for VIDEO_CLIP / FREEZE_CALLOUT beats")
+        p.add_argument("--tts", choices=["auto", "edge", "openai", "synthetic"], default=settings.tts_provider, help="TTS voice-over provider")
+        p.add_argument("--voice", default=settings.tts_voice_id, help=f"TTS voice ID (default: '{settings.tts_voice_id}')")
+        p.add_argument("--out", default=str(settings.output_dir), help="Output directory")
+        p.add_argument("--preset", default="veryfast", choices=preset_choices, help="FFmpeg encoding preset (default: veryfast)")
+        p.add_argument("--bitrate", default=settings.video_bitrate, help=f"Target video bitrate (default: {settings.video_bitrate})")
+        p.add_argument("--no-subs", action="store_true", help="Disable burned ASS subtitles")
+        p.add_argument("--no-loudnorm", action="store_true", help="Disable audio loudness normalization")
+        p.add_argument("--tebar", action="store_true", help="Automatically publish rendered story to connected social accounts on Tebar.app")
+        p.add_argument("--tebar-caption", help="Custom caption for Tebar post")
+        p.add_argument("--tebar-target", help="Comma-separated target account IDs on Tebar (default: all)")
+        p.add_argument("--tebar-schedule", help="Schedule publishing time in ISO 8601 format")
+        p.add_argument("--tebar-draft", action="store_true", help="Upload to TikTok/Tebar as draft (Creator Inbox)")
+
+    p_story = subparsers.add_parser(
+        "story",
+        help="AI Football Storytelling script director & multi-scene composer",
+        description="Next-Gen AI Football Storytelling pipeline",
+    )
+    story_sub = p_story.add_subparsers(dest="story_action", required=True)
+
+    p_story_prepare = story_sub.add_parser(
+        "prepare",
+        help="Extract YouTube signals into a token-budgeted FactPack JSON (0 LLM calls)",
+    )
+    p_story_prepare.add_argument("--topic", help="Football story topic/headline (optional if --url is provided)")
+    p_story_prepare.add_argument("--format", choices=story_format_choices, default="breakdown", help="Storytelling format (default: breakdown)")
+    p_story_prepare.add_argument("--url", help="Optional YouTube URL for signal extraction")
+    p_story_prepare.add_argument("--club", help="Optional club focus (e.g. 'Persija Jakarta')")
+    p_story_prepare.add_argument("--notes-file", help="Optional path to .txt/.md match notes")
+    p_story_prepare.add_argument("--stats-file", help="Optional path to .json stats payload")
+    p_story_prepare.add_argument("--sub-lang", default=settings.default_sub_lang, help=f"Preferred subtitle language (default: '{settings.default_sub_lang}')")
+    p_story_prepare.add_argument("--out", default=str(settings.output_dir), help="Output .json path or directory")
+    p_story_prepare.add_argument("--json", action="store_true", help="Output raw FactPack JSON")
+    p_story_prepare.set_defaults(func=cmd_story_prepare)
+
+    p_story_skeleton = story_sub.add_parser(
+        "skeleton",
+        help="Generate a 0-token StoryTimeline JSON skeleton for AI agent editing",
+    )
+    p_story_skeleton.add_argument("--format", choices=story_format_choices, default="breakdown", help="Storytelling format (default: breakdown)")
+    p_story_skeleton.add_argument("--topic", default="Analisis Taktik Liga Indonesia", help="Story topic/headline")
+    p_story_skeleton.add_argument("--club", help="Optional club focus (e.g. 'Persija Jakarta')")
+    p_story_skeleton.add_argument("--url", help="Optional source YouTube URL")
+    p_story_skeleton.add_argument("--target-dur", type=float, default=35.0, help="Target duration in seconds (default: 35.0)")
+    p_story_skeleton.add_argument("--out", default=str(settings.output_dir), help="Output .json path or directory")
+    p_story_skeleton.add_argument("--json", action="store_true", help="Output raw StoryTimeline JSON")
+    p_story_skeleton.set_defaults(func=cmd_story_skeleton)
+
+    p_story_validate = story_sub.add_parser(
+        "validate",
+        help="Validate and optionally normalize (--fix) an agent-authored StoryTimeline JSON",
+    )
+    p_story_validate.add_argument("script_json", help="Path to StoryTimeline JSON file")
+    p_story_validate.add_argument("--source-video", help="Optional local MP4 source video so VIDEO_CLIP beats validate without source_url")
+    p_story_validate.add_argument("--fix", action="store_true", help="Write normalized StoryTimeline JSON back to script_json")
+    p_story_validate.add_argument("--json", action="store_true", help="Output raw validation JSON")
+    p_story_validate.set_defaults(func=cmd_story_validate)
+
+    p_story_gen = story_sub.add_parser("generate", help="Generate a StoryTimeline JSON script")
+    _add_story_generate_args(p_story_gen)
+    p_story_gen.add_argument("--out", default=str(settings.output_dir), help="Output JSON path or directory")
+    p_story_gen.add_argument("--json", action="store_true", help="Output raw StoryTimeline JSON")
+    p_story_gen.set_defaults(func=cmd_story_generate)
+
+    p_story_render = story_sub.add_parser("render", help="Render a saved StoryTimeline JSON script into MP4")
+    p_story_render.add_argument("script_json", help="Path to StoryTimeline JSON file")
+    _add_story_render_args(p_story_render)
+    p_story_render.add_argument("--json", action="store_true", help="Output raw StoryRenderResult JSON")
+    p_story_render.set_defaults(func=cmd_story_render)
+
+    p_story_run = story_sub.add_parser("run", help="Generate and render an AI Football Story end-to-end")
+    _add_story_generate_args(p_story_run)
+    _add_story_render_args(p_story_run)
+    p_story_run.add_argument("--json", action="store_true", help="Output raw StoryRenderResult JSON")
+    p_story_run.set_defaults(func=cmd_story_run)
 
     args = parser.parse_args()
     args.func(args)

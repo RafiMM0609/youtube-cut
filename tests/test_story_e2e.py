@@ -1,0 +1,298 @@
+"""End-to-end tests for Next-Gen AI Football Storytelling Composer, Orchestrator, and CLI."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from autoclip.cli import main
+from autoclip.composer.timeline_composer import TimelineComposer
+from autoclip.pipeline.story_orchestrator import StoryOrchestrator
+from autoclip.story.models import (
+    BeatRole,
+    EditorialCardSpec,
+    SceneBeat,
+    SfxCue,
+    StoryFormat,
+    StoryRenderResult,
+    StoryTimeline,
+    VideoClipSpec,
+    VisualKind,
+)
+from autoclip.tts.synthesizer import VoiceOverSynthesizer
+
+
+def _ffprobe_streams(video_path: Path) -> dict:
+    """Inspect video and audio streams of an MP4 via ffprobe."""
+    cmd = [
+        "ffprobe",
+        "-v",
+        "error",
+        "-show_streams",
+        "-show_format",
+        "-of",
+        "json",
+        str(video_path),
+    ]
+    res = subprocess.run(cmd, capture_output=True, text=True, check=True)
+    return json.loads(res.stdout)
+
+
+def _assert_valid_vertical_mp4(video_path: Path, min_duration: float = 1.0) -> dict:
+    """Assert that video_path is a valid 1080x1920 H.264 + AAC MP4."""
+    assert video_path.is_file(), f"Missing output video: {video_path}"
+    assert video_path.stat().st_size > 0, "Output video is empty"
+
+    info = _ffprobe_streams(video_path)
+    streams = info.get("streams", [])
+    v_streams = [s for s in streams if s.get("codec_type") == "video"]
+    a_streams = [s for s in streams if s.get("codec_type") == "audio"]
+
+    assert len(v_streams) == 1, f"Expected 1 video stream, got {len(v_streams)}"
+    assert len(a_streams) == 1, f"Expected 1 audio stream, got {len(a_streams)}"
+
+    v = v_streams[0]
+    a = a_streams[0]
+    assert v.get("codec_name") == "h264"
+    assert int(v.get("width", 0)) == 1080
+    assert int(v.get("height", 0)) == 1920
+    assert a.get("codec_name") == "aac"
+
+    duration = float(info.get("format", {}).get("duration", 0.0))
+    assert duration > min_duration, f"Expected duration > {min_duration}s, got {duration}s"
+    return info
+
+
+def test_e2e_football_breakdown_persija(tmp_path: Path) -> None:
+    """Full render of MVP 1 (football_breakdown for Persija Jakarta) offline."""
+    out_dir = tmp_path / "breakdown_out"
+    composer = TimelineComposer(temp_dir=tmp_path / "temp")
+    orchestrator = StoryOrchestrator(composer=composer)
+
+    result = orchestrator.run_story(
+        topic="Kenapa Lini Belakang Persija Sering Kebobolan di Menit Akhir?",
+        story_format=StoryFormat.FOOTBALL_BREAKDOWN,
+        output_dir=out_dir,
+        club_focus="Persija Jakarta",
+        llm_provider="rule_based",
+        tts_provider="synthetic",
+        target_duration=16.0,
+        preset="ultrafast",
+    )
+
+    video_path = Path(result.video_path)
+    _assert_valid_vertical_mp4(video_path, min_duration=8.0)
+
+    assert result.format == StoryFormat.FOOTBALL_BREAKDOWN
+    assert result.ass_path and Path(result.ass_path).is_file()
+    assert Path(result.manifest_path).is_file()
+    assert Path(result.script_path).is_file()
+    assert result.duration > 8.0
+
+
+def test_e2e_context_behind_clip_with_local_source(tmp_path: Path) -> None:
+    """Full render of MVP 2 (context_behind_clip) with a synthetic 640x360 source video and VIDEO_CLIP beat."""
+    source_mp4 = tmp_path / "source_clip.mp4"
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=size=640x360:rate=30:duration=6",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=44100:duration=6",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            str(source_mp4),
+        ],
+        check=True,
+    )
+
+    timeline = StoryTimeline(
+        story_id="story_ctx_test",
+        title="Konteks Kartu Merah Kontroversial",
+        format=StoryFormat.CONTEXT_BEHIND_CLIP,
+        club_focus="PSM Makassar",
+        hook_line="Jangan cuma lihat cuplikannya!",
+        engagement_question="Layak kartu merah atau cukup kuning?",
+        social_caption="Konteks di balik momen PSM Makassar #Liga1",
+        hashtags=["Liga1", "PSMMakassar"],
+        beats=[
+            SceneBeat(
+                beat_id="beat_1_hook",
+                role=BeatRole.HOOK,
+                visual_kind=VisualKind.EDITORIAL_CARD,
+                narration="Ini cerita di balik momen panas PSM Makassar.",
+                on_screen_text="CERITA DI BALIK KLIP",
+                target_duration=2.5,
+                zoom_effect="fast_punch",
+                sfx=SfxCue.WHOOSH,
+                editorial_card=EditorialCardSpec(
+                    kicker="BEHIND THE CLIP",
+                    headline="Momen Kontroversial PSM",
+                    body="Tensi memuncak di babak kedua.",
+                ),
+            ),
+            SceneBeat(
+                beat_id="beat_2_context",
+                role=BeatRole.CONTEXT,
+                visual_kind=VisualKind.VIDEO_CLIP,
+                narration="Perhatikan kontak yang terjadi di sisi lapangan.",
+                on_screen_text="CUPLIKAN MOMEN KUNCI",
+                target_duration=4.0,
+                zoom_effect="none",
+                sfx=SfxCue.NONE,
+                video_clip=VideoClipSpec(
+                    start_time=0.5,
+                    end_time=4.0,
+                    keep_original_audio=True,
+                    original_audio_volume=0.22,
+                    top_banner_text="MOMEN KRUSIAL LIGA 1",
+                ),
+            ),
+            SceneBeat(
+                beat_id="beat_3_engagement",
+                role=BeatRole.ENGAGEMENT,
+                visual_kind=VisualKind.EDITORIAL_CARD,
+                narration="Menurut kamu layak kartu merah?",
+                on_screen_text="LAYAK KARTU MERAH?",
+                target_duration=2.5,
+                zoom_effect="subtle_out",
+                sfx=SfxCue.POP,
+                editorial_card=EditorialCardSpec(
+                    kicker="OPINI KAMU",
+                    headline="Kartu Merah atau Kuning?",
+                    body="Tulis pendapatmu di komentar!",
+                ),
+            ),
+        ],
+    )
+
+    out_dir = tmp_path / "context_out"
+    composer = TimelineComposer(temp_dir=tmp_path / "temp")
+    synth = VoiceOverSynthesizer(provider="synthetic")
+    result = composer.compose(
+        timeline=timeline,
+        output_dir=out_dir,
+        source_video_path=source_mp4,
+        tts_synthesizer=synth,
+        preset="ultrafast",
+    )
+
+    _assert_valid_vertical_mp4(Path(result.video_path), min_duration=6.0)
+    assert Path(result.manifest_path).is_file()
+    assert Path(result.script_path).is_file()
+    assert result.ass_path and Path(result.ass_path).is_file()
+
+
+@pytest.mark.parametrize(
+    "story_format,topic",
+    [
+        (StoryFormat.FOOTBALL_COMPARISON, "Duel Statistik Striker Persija vs PSM"),
+        (StoryFormat.FOOTBALL_WHAT_IF, "Simulasi Klasemen Akhir Liga 1 Indonesia"),
+    ],
+)
+def test_e2e_comparison_and_what_if(
+    tmp_path: Path, story_format: StoryFormat, topic: str
+) -> None:
+    """Verify animated stat comparison and Liga Indonesia table render cleanly to 1080x1920 MP4."""
+    out_dir = tmp_path / f"out_{story_format.value}"
+    composer = TimelineComposer(temp_dir=tmp_path / "temp")
+    orchestrator = StoryOrchestrator(composer=composer)
+
+    result = orchestrator.run_story(
+        topic=topic,
+        story_format=story_format,
+        output_dir=out_dir,
+        club_focus="Persija Jakarta",
+        llm_provider="rule_based",
+        tts_provider="synthetic",
+        target_duration=12.0,
+        preset="ultrafast",
+    )
+
+    _assert_valid_vertical_mp4(Path(result.video_path), min_duration=6.0)
+    assert result.format == story_format
+
+
+def test_cli_story_generate_and_run_json(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Verify `autoclip story generate --json` and `autoclip story run --json` via CLI main()."""
+    gen_json_path = tmp_path / "cli_script.json"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "autoclip",
+            "story",
+            "generate",
+            "--topic",
+            "Analisis Pressing Persija Jakarta",
+            "--format",
+            "breakdown",
+            "--club",
+            "Persija Jakarta",
+            "--llm-provider",
+            "rule_based",
+            "--out",
+            str(gen_json_path),
+            "--json",
+        ],
+    )
+    main()
+    captured_gen = capsys.readouterr().out
+    timeline = StoryTimeline.model_validate_json(captured_gen)
+    assert timeline.format == StoryFormat.FOOTBALL_BREAKDOWN
+    assert len(timeline.beats) == 4
+    assert gen_json_path.is_file()
+
+    run_out_dir = tmp_path / "cli_run_out"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "autoclip",
+            "story",
+            "run",
+            "--topic",
+            "Simulasi Klasemen Liga 1",
+            "--format",
+            "what_if",
+            "--club",
+            "PSM Makassar",
+            "--llm-provider",
+            "rule_based",
+            "--tts",
+            "synthetic",
+            "--target-dur",
+            "12",
+            "--preset",
+            "ultrafast",
+            "--out",
+            str(run_out_dir),
+            "--json",
+        ],
+    )
+    main()
+    captured_run = capsys.readouterr().out
+    render_result = StoryRenderResult.model_validate_json(captured_run)
+    _assert_valid_vertical_mp4(Path(render_result.video_path), min_duration=6.0)
+    assert render_result.format == StoryFormat.FOOTBALL_WHAT_IF
