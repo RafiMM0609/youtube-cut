@@ -64,11 +64,39 @@ param (
     [switch]$AnalyzeOnly,
 
     [Parameter(Mandatory = $false)]
+    [switch]$Wormhole,
+
+    [Parameter(Mandatory = $false)]
+    [switch]$Send,
+
+    [Parameter(Mandatory = $false)]
+    [switch]$Tebar,
+
+    [Parameter(Mandatory = $false)]
+    [string]$TebarCaption,
+
+    [Parameter(Mandatory = $false)]
+    [string]$TebarTarget,
+
+    [Parameter(Mandatory = $false)]
+    [string]$TebarSchedule,
+
+    [Parameter(Mandatory = $false)]
+    [switch]$Draft,
+
+    [Parameter(Mandatory = $false)]
     [switch]$Json
 )
 
 # Pastikan eksekusi selalu berada di direktori project
 Set-Location -Path $PSScriptRoot
+
+# Jika opsi -Send dipilih langsung, kirim klip yang ada via Wormhole
+if ($Send) {
+    Write-Host "`n>> [AutoClip Studio Wormhole Sender]" -ForegroundColor Cyan
+    & uv run autoclip send
+    exit $LASTEXITCODE
+}
 
 # Prompt URL jika belum diisi
 if ([string]::IsNullOrWhiteSpace($Url)) {
@@ -128,6 +156,26 @@ if (-not [string]::IsNullOrWhiteSpace($SubLang)) {
 
 if ($NoSubs) {
     $cmdArgs += "--no-subs"
+}
+
+if ($Wormhole) {
+    $cmdArgs += "--wormhole"
+}
+
+if ($Tebar) {
+    $cmdArgs += "--tebar"
+    if (-not [string]::IsNullOrWhiteSpace($TebarCaption)) {
+        $cmdArgs += @("--tebar-caption", $TebarCaption)
+    }
+    if (-not [string]::IsNullOrWhiteSpace($TebarTarget)) {
+        $cmdArgs += @("--tebar-target", $TebarTarget)
+    }
+    if (-not [string]::IsNullOrWhiteSpace($TebarSchedule)) {
+        $cmdArgs += @("--tebar-schedule", $TebarSchedule)
+    }
+    if ($Draft) {
+        $cmdArgs += "--tebar-draft"
+    }
 }
 
 if ($Json) {

@@ -3,7 +3,7 @@
 import os
 from functools import lru_cache
 from pathlib import Path
-from typing import List
+from typing import List, Optional
 from pydantic import BaseModel, Field
 
 try:
@@ -81,12 +81,45 @@ class Settings(BaseModel):
     loudnorm_target_tp: float = -1.5
     loudnorm_target_lra: float = 11.0
 
-    # Multi-Signal Scoring Weights
-    weight_heatmap: float = 0.45
-    weight_comment: float = 0.20
-    weight_transcript: float = 0.15
-    weight_chapter: float = 0.10
-    weight_speech: float = 0.10
+    # Phase 1: Peak Scaling & Candidate Diversity Settings
+    peak_smoothing_seconds: float = Field(
+        default_factory=lambda: float(os.getenv("AUTOCLIP_PEAK_SMOOTHING_SECONDS", "12.0"))
+    )
+    peak_min_distance_seconds: float = Field(
+        default_factory=lambda: float(os.getenv("AUTOCLIP_PEAK_MIN_DISTANCE_SECONDS", "10.0"))
+    )
+    peak_prominence_ratio: float = Field(
+        default_factory=lambda: float(os.getenv("AUTOCLIP_PEAK_PROMINENCE_RATIO", "0.15"))
+    )
+    peak_min_threshold: float = Field(
+        default_factory=lambda: float(os.getenv("AUTOCLIP_PEAK_MIN_THRESHOLD", "0.10"))
+    )
+    min_separation_seconds: float = Field(
+        default_factory=lambda: float(os.getenv("AUTOCLIP_MIN_SEPARATION_SECONDS", "90.0"))
+    )
+
+    # Phase 2: Audio Analysis & Multi-Signal Scoring Weights
+    enable_audio_analysis: bool = Field(
+        default_factory=lambda: os.getenv("AUTOCLIP_ENABLE_AUDIO", "true").lower() in ("true", "1", "yes")
+    )
+    weight_audio: float = Field(
+        default_factory=lambda: float(os.getenv("AUTOCLIP_WEIGHT_AUDIO", "0.35"))
+    )
+    weight_heatmap: float = Field(
+        default_factory=lambda: float(os.getenv("AUTOCLIP_WEIGHT_HEATMAP", "0.25"))
+    )
+    weight_transcript: float = Field(
+        default_factory=lambda: float(os.getenv("AUTOCLIP_WEIGHT_TRANSCRIPT", "0.15"))
+    )
+    weight_speech: float = Field(
+        default_factory=lambda: float(os.getenv("AUTOCLIP_WEIGHT_SPEECH", "0.10"))
+    )
+    weight_comment: float = Field(
+        default_factory=lambda: float(os.getenv("AUTOCLIP_WEIGHT_COMMENT", "0.10"))
+    )
+    weight_chapter: float = Field(
+        default_factory=lambda: float(os.getenv("AUTOCLIP_WEIGHT_CHAPTER", "0.05"))
+    )
 
     # Heatmap Informativeness (flatness) Detection
     # Edited gameplay is pre-trimmed, so its replay curve is often flat and
@@ -96,6 +129,17 @@ class Settings(BaseModel):
     )
     heatmap_flat_min_prominence_ratio: float = Field(
         default_factory=lambda: float(os.getenv("AUTOCLIP_HEATMAP_FLAT_MIN_PROMINENCE", "0.20"))
+    )
+
+    # Tebar.app Social Publisher Integration
+    tebar_api_key: Optional[str] = Field(
+        default_factory=lambda: os.getenv("TEBAR_API_KEY", "")
+    )
+    tebar_api_base: str = Field(
+        default_factory=lambda: os.getenv("TEBAR_API_BASE", "https://api.tebar.app/v1")
+    )
+    tebar_auto_publish: bool = Field(
+        default_factory=lambda: os.getenv("AUTOCLIP_TEBAR_AUTO_PUBLISH", "false").lower() in ("true", "1", "yes")
     )
 
     def ensure_directories(self) -> None:

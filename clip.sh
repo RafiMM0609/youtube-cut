@@ -23,6 +23,13 @@ PRESET="fast"
 OUT_DIR="./output"
 NO_SUBS=0
 ANALYZE_ONLY=0
+WORMHOLE=0
+SEND=0
+TEBAR=0
+TEBAR_CAPTION=""
+TEBAR_TARGET=""
+TEBAR_SCHEDULE=""
+TEBAR_DRAFT=0
 JSON=0
 
 # ANSI color codes
@@ -52,6 +59,12 @@ Opsi:
   -p, --preset <preset>   Preset FFmpeg (default: fast)
   -o, --out <dir>         Direktori tujuan penyimpanan (default: ./output)
       --no-subs           Nonaktifkan pembakaran subtitle
+  -W, --wormhole          Kirim file klip langsung via Magic Wormhole setelah selesai
+      --send              Kirim file yang ada di folder output via Magic Wormhole
+  -T, --tebar             Publikasikan klip langsung ke akun sosial media via Tebar.app
+      --tebar-caption <s> Caption kustom postingan Tebar
+      --tebar-target <ids>Target akun Tebar (dipisah koma)
+      --tebar-schedule <iso> Jadwal publikasi postingan Tebar (ISO 8601)
   -A, --analyze-only      Hanya analisis highlight tanpa download/render
   -j, --json              Output format JSON murni (cocok untuk bot/backend)
   -h, --help              Tampilkan bantuan ini
@@ -114,6 +127,34 @@ while [[ $# -gt 0 ]]; do
             NO_SUBS=1
             shift
             ;;
+        -W|--wormhole)
+            WORMHOLE=1
+            shift
+            ;;
+        --send)
+            SEND=1
+            shift
+            ;;
+        -T|--tebar)
+            TEBAR=1
+            shift
+            ;;
+        --tebar-caption)
+            TEBAR_CAPTION="$2"
+            shift 2
+            ;;
+        --tebar-target)
+            TEBAR_TARGET="$2"
+            shift 2
+            ;;
+        --tebar-schedule)
+            TEBAR_SCHEDULE="$2"
+            shift 2
+            ;;
+        --tebar-draft|--draft)
+            TEBAR_DRAFT=1
+            shift
+            ;;
         -A|--analyze-only)
             ANALYZE_ONLY=1
             shift
@@ -137,6 +178,13 @@ while [[ $# -gt 0 ]]; do
             ;;
     esac
 done
+
+# Jika opsi --send dipilih, kirim klip yang ada via Wormhole
+if [[ $SEND -eq 1 ]]; then
+    echo -e "\n${C_CYAN}>> [AutoClip Studio Wormhole Sender]${C_RESET}"
+    uv run autoclip send
+    exit $?
+fi
 
 # Prompt URL jika belum diisi
 if [[ -z "$URL" ]]; then
@@ -196,6 +244,26 @@ fi
 
 if [[ $NO_SUBS -eq 1 ]]; then
     CMD+=("--no-subs")
+fi
+
+if [[ $WORMHOLE -eq 1 ]]; then
+    CMD+=("--wormhole")
+fi
+
+if [[ $TEBAR -eq 1 ]]; then
+    CMD+=("--tebar")
+    if [[ -n "$TEBAR_CAPTION" ]]; then
+        CMD+=("--tebar-caption" "$TEBAR_CAPTION")
+    fi
+    if [[ -n "$TEBAR_TARGET" ]]; then
+        CMD+=("--tebar-target" "$TEBAR_TARGET")
+    fi
+    if [[ -n "$TEBAR_SCHEDULE" ]]; then
+        CMD+=("--tebar-schedule" "$TEBAR_SCHEDULE")
+    fi
+    if [[ $TEBAR_DRAFT -eq 1 ]]; then
+        CMD+=("--tebar-draft")
+    fi
 fi
 
 if [[ $JSON -eq 1 ]]; then

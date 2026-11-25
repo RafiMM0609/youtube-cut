@@ -13,6 +13,8 @@ dependencies = [
     "pydantic>=2.8.0",
     "rich>=13.7.0",
     "requests>=2.31.0",
+    "magic-wormhole>=0.24.0",
+    "python-dotenv>=1.2.4",
 ]
 
 [project.scripts]

@@ -60,9 +60,33 @@ class CommentSignal(BaseModel):
     like_count: int = 0
 
 
+class AudioSample(BaseModel):
+    """Single audio energy sample derived from FFmpeg RMS analysis."""
+    timestamp: float = Field(..., description="Sample timestamp in seconds")
+    rms_db: float = Field(..., description="Raw RMS level in dB")
+    rms_norm: float = Field(..., description="Normalized RMS level [0.0 - 1.0]")
+    rms_delta: float = Field(default=0.0, description="Positive first difference of normalized RMS")
+
+
+class SilenceInterval(BaseModel):
+    """Interval of detected silence / dead air."""
+    start_time: float
+    end_time: float
+    duration: float
+
+
+class AudioAnalysisResult(BaseModel):
+    """Summary of full-track audio excitement analysis."""
+    samples: List[AudioSample] = Field(default_factory=list)
+    silence_intervals: List[SilenceInterval] = Field(default_factory=list)
+    mean_rms_norm: float = 0.0
+    is_available: bool = False
+
+
 class ScoreBreakdown(BaseModel):
     """Detailed score components for a candidate highlight."""
     heatmap_score: float = 0.0
+    audio_score: float = 0.0
     comment_score: float = 0.0
     transcript_score: float = 0.0
     chapter_score: float = 0.0
@@ -98,8 +122,10 @@ class VideoMetadata(BaseModel):
     subtitles: List[SubtitleSegment] = []
     subtitle_language: Optional[str] = None
     comments_with_timestamps: List[CommentSignal] = []
+    audio_analysis: Optional[AudioAnalysisResult] = None
     has_heatmap: bool = False
     has_subtitles: bool = False
+    has_audio_analysis: bool = False
 
 
 
@@ -113,6 +139,7 @@ class ClipperConfig(BaseModel):
     enable_subtitles: bool = Field(default=True, description="Burn stylized subtitles into video")
     subtitle_language: str = Field(default_factory=lambda: get_settings().default_sub_lang, description="Preferred subtitle language code (default: 'id')")
     enable_loudnorm: bool = Field(default=True, description="Normalize audio to EBU R128 (-16 LUFS)")
+    enable_audio_analysis: bool = Field(default_factory=lambda: get_settings().enable_audio_analysis, description="Enable local audio excitement analysis")
     output_dir: str = Field(default_factory=lambda: str(get_settings().output_dir), description="Destination directory for rendered clips")
     video_bitrate: str = Field(default_factory=lambda: get_settings().video_bitrate, description="H.264 video target bitrate")
     audio_bitrate: str = Field(default_factory=lambda: get_settings().audio_bitrate, description="AAC audio bitrate")
