@@ -155,6 +155,10 @@ class StoryOrchestrator:
         enable_loudnorm: bool = True,
     ) -> StoryRenderResult:
         """Generate a StoryTimeline script and render it end-to-end."""
+        if source_video_path is not None and not Path(source_video_path).is_file():
+            raise ValueError(f"Local source video file not found: {source_video_path}")
+        if not (video_url or "").strip() and source_video_path is None:
+            raise ValueError("Original footage is required. Pass --url or --source-video.")
         timeline = self.generate_script(
             topic=topic,
             story_format=story_format,

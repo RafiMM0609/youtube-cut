@@ -11,11 +11,10 @@ from autoclip.templates.palette import (
     ACCENT_AMBER,
     ACCENT_BLUE,
     ACCENT_CRIMSON,
-    ACCENT_EMERALD,
     ACCENT_ORANGE,
     BG_CARD,
     BG_CARD_ELEVATED,
-    BG_SLATE,
+    STORY_INK,
     BORDER_SUBTLE,
     HEADER_Y_MIN,
     PAYLOAD_Y_MAX,
@@ -63,7 +62,7 @@ class StatAndTableRenderer:
     ) -> Path:
         """Render a 1080x1920 head-to-head stat comparison card with opposing dual bars."""
         t_eased = smoothstep(progress)
-        img = create_base_canvas(BG_SLATE)
+        img = create_base_canvas()
         draw = ImageDraw.Draw(img)
 
         # Top header (y=110..330)
@@ -74,7 +73,7 @@ class StatAndTableRenderer:
             "HEAD-TO-HEAD",
             kicker_font,
             fill=hex_to_rgb(ACCENT_AMBER),
-            text_color=hex_to_rgb(BG_SLATE),
+            text_color=hex_to_rgb(STORY_INK),
             padding_x=18,
             padding_y=7,
             radius=12,
@@ -124,11 +123,11 @@ class StatAndTableRenderer:
         draw.rounded_rectangle(
             [mid_x - 32, card_top + 42, mid_x + 32, card_top + 90],
             radius=14,
-            fill=hex_to_rgb(BG_CARD_ELEVATED),
-            outline=hex_to_rgb(ACCENT_AMBER),
+            fill=hex_to_rgb(ACCENT_AMBER),
+            outline=hex_to_rgb(ACCENT_CRIMSON),
             width=2,
         )
-        draw.text((mid_x - vs_w // 2, card_top + 66 - vs_h // 2 - 2), "VS", font=vs_font, fill=ACCENT_AMBER)
+        draw.text((mid_x - vs_w // 2, card_top + 66 - vs_h // 2 - 2), "VS", font=vs_font, fill=STORY_INK)
 
         # Metric rows inside payload y=500..1440
         metrics = spec.metrics[:8]
@@ -141,9 +140,8 @@ class StatAndTableRenderer:
         bar_max_w = (SAFE_WIDTH - 48) // 2 - 10
         bar_h = 22
 
-        win_color = hex_to_rgb(ACCENT_EMERALD)
-        lose_color = hex_to_rgb("#334155")
-        tie_color = hex_to_rgb(ACCENT_AMBER)
+        win_color = hex_to_rgb(ACCENT_AMBER)
+        lose_color = hex_to_rgb(ACCENT_CRIMSON)
 
         for item in metrics:
             # Metric label centered
@@ -152,8 +150,7 @@ class StatAndTableRenderer:
 
             # Determine winner
             if abs(item.left_value - item.right_value) < 1e-9:
-                l_color = r_color = tie_color
-                l_text_c = r_text_c = hex_to_rgb(ACCENT_AMBER)
+                l_color = r_color = win_color
             else:
                 left_wins = (
                     item.left_value > item.right_value
@@ -162,15 +159,13 @@ class StatAndTableRenderer:
                 )
                 l_color = win_color if left_wins else lose_color
                 r_color = lose_color if left_wins else win_color
-                l_text_c = hex_to_rgb(ACCENT_EMERALD) if left_wins else hex_to_rgb(TEXT_PRIMARY)
-                r_text_c = hex_to_rgb(TEXT_PRIMARY) if left_wins else hex_to_rgb(ACCENT_EMERALD)
 
             l_disp = item.left_display or cls._format_num(item.left_value)
             r_disp = item.right_display or cls._format_num(item.right_value)
 
-            draw.text((SAFE_X_MIN + 12, y_row + 2), l_disp, font=val_font, fill=l_text_c)
+            draw.text((SAFE_X_MIN + 12, y_row + 2), l_disp, font=val_font, fill=TEXT_PRIMARY)
             rw_val, _ = text_size(draw, r_disp, val_font)
-            draw.text((SAFE_X_MAX - 12 - rw_val, y_row + 2), r_disp, font=val_font, fill=r_text_c)
+            draw.text((SAFE_X_MAX - 12 - rw_val, y_row + 2), r_disp, font=val_font, fill=TEXT_PRIMARY)
 
             # Opposing horizontal bars growing outward from center
             bar_y = y_row + 42
@@ -218,7 +213,7 @@ class StatAndTableRenderer:
         output_path: Path,
     ) -> Path:
         """Render a 1080x1920 simulated league standings table card."""
-        img = create_base_canvas(BG_SLATE)
+        img = create_base_canvas()
         draw = ImageDraw.Draw(img)
 
         # Header (y=110..330)
@@ -228,8 +223,8 @@ class StatAndTableRenderer:
             (SAFE_X_MIN, HEADER_Y_MIN),
             "SIMULASI KLASEMEN",
             kicker_font,
-            fill=hex_to_rgb(ACCENT_EMERALD),
-            text_color=hex_to_rgb(BG_SLATE),
+            fill=hex_to_rgb(ACCENT_AMBER),
+            text_color=hex_to_rgb(STORY_INK),
             padding_x=18,
             padding_y=7,
             radius=12,

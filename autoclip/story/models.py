@@ -271,6 +271,18 @@ class StoryTimeline(BaseModel):
     total_duration: float = 0.0
     token_usage: TokenUsageReport = Field(default_factory=TokenUsageReport)
 
+    def validate_source_footage(self, has_local_source_video: bool = False) -> None:
+        """Check that the script includes a playable evidence clip before rendering."""
+        clips = [beat for beat in self.beats if beat.visual_kind == VisualKind.VIDEO_CLIP]
+        if not clips:
+            raise ValueError("Every story preset requires at least one video_clip beat with original footage.")
+        if not has_local_source_video and not (self.source_url or "").strip():
+            raise ValueError("Original footage is required. Set source_url or pass --source-video.")
+        for beat in clips:
+            clip = beat.video_clip
+            if clip is None or clip.end_time <= clip.start_time:
+                raise ValueError(f"Beat '{beat.beat_id}' needs video_clip start_time and end_time in source seconds (end > start).")
+
 
 class StoryRenderResult(BaseModel):
     """Final output manifest after TTS synthesis, template generation, and FFmpeg composition."""

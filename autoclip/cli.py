@@ -554,9 +554,12 @@ def cmd_story_validate(args):
         sys.exit(1)
 
     try:
+        source_video = getattr(args, "source_video", None)
+        if source_video and not Path(source_video).is_file():
+            raise ValueError(f"Local source video file not found: {source_video}")
         timeline, warnings = AgentStoryHelper.validate_and_normalize(
             script_path,
-            has_local_source_video=bool(getattr(args, "source_video", None)),
+            has_local_source_video=bool(source_video),
         )
     except Exception as exc:
         if args.json:

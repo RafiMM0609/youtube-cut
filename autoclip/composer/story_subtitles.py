@@ -5,6 +5,7 @@ from typing import List
 
 from autoclip.processor.subtitle_styler import SubtitleStyler
 from autoclip.story.models import StoryTimeline
+from autoclip.templates.palette import STORY_INK, STORY_PAPER, STORY_YELLOW, ass_color
 
 
 class StorySubtitleGenerator:
@@ -49,7 +50,7 @@ class StorySubtitleGenerator:
         include_hook_badge: bool = False,
     ) -> Path:
         """Builds a 1080x1920 multi-style ASS subtitle file from a timed StoryTimeline."""
-        header = """[Script Info]
+        header = f"""[Script Info]
 Title: AutoClip Story Subtitles
 ScriptType: v4.00+
 WrapStyle: 0
@@ -59,8 +60,8 @@ PlayResY: 1920
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: StoryVO,Arial,54,&H0000FFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,5,2,2,48,48,290,1
-Style: HookBadge,Arial,58,&H00FFFFFF,&H0000FFFF,&H00000000,&H99000000,-1,0,0,0,100,100,0,0,1,5,2,8,56,56,340,1
+Style: StoryVO,Arial,54,{ass_color(STORY_YELLOW)},{ass_color(STORY_PAPER)},{ass_color(STORY_INK)},{ass_color(STORY_INK, 128)},-1,0,0,0,100,100,0,0,1,5,2,2,48,48,290,1
+Style: HookBadge,Arial,58,{ass_color(STORY_PAPER)},{ass_color(STORY_YELLOW)},{ass_color(STORY_INK)},{ass_color(STORY_INK, 153)},-1,0,0,0,100,100,0,0,1,5,2,8,56,56,340,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text

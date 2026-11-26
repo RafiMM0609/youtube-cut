@@ -15,6 +15,7 @@ from autoclip.core.config import get_settings
 from autoclip.processor.ffmpeg_builder import FFmpegBuilder
 from autoclip.processor.stream_downloader import StreamDownloader
 from autoclip.story.models import (
+    BeatRole,
     EditorialCardSpec,
     SceneBeat,
     SfxCue,
@@ -24,7 +25,7 @@ from autoclip.story.models import (
     VisualKind,
 )
 from autoclip.templates.context_card import EditorialCardRenderer
-from autoclip.templates.palette import CANVAS_HEIGHT, CANVAS_WIDTH
+from autoclip.templates.palette import CANVAS_HEIGHT, CANVAS_WIDTH, STORY_PAPER
 from autoclip.templates.stat_comparison import StatAndTableRenderer
 from autoclip.templates.tactical_board import TacticalBoardRenderer
 from autoclip.tts.sfx_generator import ProceduralSfxGenerator
@@ -103,6 +104,8 @@ class TimelineComposer:
         cursor = 0.0
         for beat in timeline.beats:
             dur = max(0.5, float(beat.actual_duration or beat.target_duration))
+            if beat.visual_kind == VisualKind.VIDEO_CLIP and beat.video_clip is not None:
+                dur = max(dur, beat.video_clip.end_time - beat.video_clip.start_time)
             beat.actual_duration = round(dur, 2)
             beat.start_time = round(cursor, 2)
             cursor = round(cursor + dur, 2)
@@ -264,17 +267,15 @@ class TimelineComposer:
 
         return output_mp4
 
-    def _fallback_editorial_video(
+    def _render_editorial_video(
         self,
         beat: SceneBeat,
         timeline: StoryTimeline,
         raw_vis_mp4: Path,
         duration: float,
-        work_dir: Path,
-        idx: int,
         preset: str,
     ) -> Path:
-        """Render a fallback EditorialCard video with snappy entrance animation."""
+        """Render an editorial card, using measured VO length for the poster text reveal."""
         spec = beat.editorial_card or EditorialCardSpec(
             kicker=(timeline.club_focus or "SEPAK BOLA").upper(),
             headline=beat.on_screen_text or timeline.title,
@@ -289,6 +290,11 @@ class TimelineComposer:
             zoom_effect=beat.zoom_effect,
             fps=30,
             preset=preset,
+            voice_seconds=(
+                self._probe_duration(Path(beat.audio_path))
+                if beat.role in (BeatRole.HOOK, BeatRole.ENGAGEMENT) and beat.audio_path
+                else None
+            ),
         )
 
     def _resolve_video_source(
@@ -299,14 +305,17 @@ class TimelineComposer:
         source_video_path: Optional[Path],
         work_dir: Path,
         idx: int,
+        *,
+        required: bool = False,
     ) -> tuple[Optional[Path], float]:
         """Resolve local or downloaded source clip and return (path, seek_start_sec)."""
         if source_video_path is not None and Path(source_video_path).is_file():
             src = Path(source_video_path)
-            src_dur = self._probe_duration(src)
             seek_start = max(0.0, start_time)
-            if src_dur > 0.0 and seek_start >= src_dur:
-                seek_start = 0.0
+            if not required:
+                src_dur = self._probe_duration(src)
+                if src_dur > 0.0 and seek_start >= src_dur:
+                    seek_start = 0.0
             return src, seek_start
 
         if timeline.source_url:
@@ -321,6 +330,8 @@ class TimelineComposer:
                 if downloaded.is_file():
                     return downloaded, 0.0
             except Exception as exc:
+                if required:
+                    raise ValueError(f"Could not download original footage for beat {idx}: {exc}") from exc
                 logger.warning("Failed downloading section for beat %d: %s", idx, exc)
 
         return None, 0.0
@@ -345,15 +356,16 @@ class TimelineComposer:
             source_video_path=source_video_path,
             work_dir=work_dir,
             idx=idx,
+            required=True,
         )
         if clip_src is None:
-            self._fallback_editorial_video(beat, timeline, raw_vis_mp4, duration, work_dir, idx, preset)
-            return None
+            raise ValueError(f"Original footage is unavailable for beat '{beat.beat_id}'.")
 
         src_dur = self._probe_duration(clip_src)
-        req_dur = max(0.5, beat.video_clip.end_time - beat.video_clip.start_time)
-        avail_dur = max(0.5, src_dur - seek_start) if src_dur > 0.0 else req_dur
-        slice_dur = min(duration, req_dur, avail_dur)
+        req_dur = beat.video_clip.end_time - beat.video_clip.start_time
+        if src_dur <= seek_start or src_dur + 0.10 < seek_start + req_dur:
+            raise ValueError(f"Original footage for beat '{beat.beat_id}' does not cover the requested source range.")
+        slice_dur = min(duration, req_dur, src_dur - seek_start)
 
         banner_png = work_dir / f"banner_{idx:02d}.png"
         EditorialCardRenderer.render_top_banner_overlay(
@@ -364,7 +376,8 @@ class TimelineComposer:
         pad_dur = max(0.0, duration - slice_dur) + 0.5
         filter_complex = (
             f"[0:v]scale=1080:1920:force_original_aspect_ratio=increase,"
-            f"crop=1080:1920,boxblur=25:5,eq=brightness=-0.12[bg];"
+            f"crop=1080:1920,boxblur=25:5,eq=brightness=-0.12,"
+            f"drawbox=x=0:y=0:w=iw:h=ih:color=0x{STORY_PAPER[1:]}@0.16:t=fill[bg];"
             f"[0:v]scale=1080:-2[fg];"
             f"[bg][fg]overlay=(W-w)/2:(H-h)/2[reframed];"
             f"[reframed][1:v]overlay=0:0[with_banner];"
@@ -402,6 +415,8 @@ class TimelineComposer:
             str(raw_vis_mp4),
         ]
         subprocess.run(cmd, check=True)
+        if self._probe_duration(raw_vis_mp4) <= 0.0:
+            raise ValueError(f"No video frames rendered for original-footage beat '{beat.beat_id}'.")
 
         if beat.video_clip.keep_original_audio and self._has_audio_stream(clip_src):
             clip_audio_wav = work_dir / f"clip_audio_{idx:02d}.wav"
@@ -605,14 +620,16 @@ class TimelineComposer:
         """Compose a StoryTimeline into a broadcast-ready 1080x1920 30fps MP4 with manifest."""
         if not timeline.beats:
             raise ValueError("StoryTimeline must contain at least one SceneBeat.")
+        src_video = Path(source_video_path) if source_video_path is not None else None
+        if src_video is not None and not src_video.is_file():
+            raise ValueError(f"Local source video file not found: {src_video}")
+        timeline.validate_source_footage(has_local_source_video=src_video is not None)
 
         out_dir = Path(output_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
 
         work_dir = self.temp_dir / timeline.story_id
         work_dir.mkdir(parents=True, exist_ok=True)
-
-        src_video = Path(source_video_path) if source_video_path is not None else None
 
         try:
             # 1. Audio-driven VO synthesis & beat timing
@@ -658,16 +675,6 @@ class TimelineComposer:
                         zoom_effect=beat.zoom_effect,
                         preset=preset,
                     )
-                elif beat.visual_kind == VisualKind.EDITORIAL_CARD and beat.editorial_card is not None:
-                    EditorialCardRenderer.render_animation_video(
-                        beat.editorial_card,
-                        duration=dur,
-                        output_mp4=raw_vis_mp4,
-                        role=beat.role,
-                        zoom_effect=beat.zoom_effect,
-                        fps=30,
-                        preset=preset,
-                    )
                 elif beat.visual_kind == VisualKind.VIDEO_CLIP and beat.video_clip is not None:
                     clip_audio_path = self._render_video_clip_visual(
                         beat=beat,
@@ -692,13 +699,11 @@ class TimelineComposer:
                         preset=preset,
                     )
                 else:
-                    self._fallback_editorial_video(
+                    self._render_editorial_video(
                         beat=beat,
                         timeline=timeline,
                         raw_vis_mp4=raw_vis_mp4,
                         duration=dur,
-                        work_dir=work_dir,
-                        idx=idx,
                         preset=preset,
                     )
 

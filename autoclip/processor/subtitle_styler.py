@@ -3,6 +3,7 @@
 from pathlib import Path
 from typing import List
 from autoclip.core.models import SubtitleSegment
+from autoclip.templates.palette import STORY_CORAL, STORY_INK, STORY_YELLOW, ass_color
 
 
 class SubtitleStyler:
@@ -46,7 +47,7 @@ PlayResY: 1920
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: TikTokDefault,{font_name},{font_size * 2},&H0000FFFF,&H000000FF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,5,2,2,40,40,280,1
+Style: TikTokDefault,{font_name},{font_size * 2},{ass_color(STORY_YELLOW)},{ass_color(STORY_CORAL)},{ass_color(STORY_INK)},{ass_color(STORY_INK, 128)},-1,0,0,0,100,100,0,0,1,5,2,2,40,40,280,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text

@@ -3,6 +3,7 @@
 from pathlib import Path
 from typing import List, Optional
 from autoclip.core.models import AspectRatio, RenderMode, ClipperConfig
+from autoclip.templates.palette import STORY_PAPER
 
 
 class FFmpegBuilder:
@@ -49,6 +50,7 @@ class FFmpegBuilder:
 
         # Build Video Filtergraph
         v_filters: List[str] = []
+        paper_color = f"0x{STORY_PAPER[1:]}"
 
         if config.render_mode == RenderMode.BLUR_BACKGROUND:
             # High-end TikTok/Shorts layout: Blurred background + centered foreground video
@@ -57,7 +59,8 @@ class FFmpegBuilder:
                 f"scale={target_w}:{target_h}:force_original_aspect_ratio=increase,"
                 f"crop={target_w}:{target_h},"
                 f"boxblur=25:5,"
-                f"eq=brightness=-0.12"
+                f"eq=brightness=-0.12,"
+                f"drawbox=x=0:y=0:w=iw:h=ih:color={paper_color}@0.16:t=fill"
             )
             v_filters.append(
                 f"[0:v]{bg_scale_crop}[bg];"
@@ -74,7 +77,7 @@ class FFmpegBuilder:
         else: # FIT
             v_filters.append(
                 f"[0:v]scale={target_w}:{target_h}:force_original_aspect_ratio=decrease,"
-                f"pad={target_w}:{target_h}:(ow-iw)/2:(oh-ih)/2[composed]"
+                f"pad={target_w}:{target_h}:(ow-iw)/2:(oh-ih)/2:color={paper_color}[composed]"
             )
             current_v_out = "[composed]"
 

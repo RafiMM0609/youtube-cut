@@ -22,8 +22,6 @@ from autoclip.story.models import (
     StoryFormat,
     StoryTimeline,
     TokenUsageReport,
-    VideoClipSpec,
-    VisualKind,
 )
 
 
@@ -122,16 +120,7 @@ class AgentStoryHelper:
             fact_pack.source_url = source_url
 
         director = StoryDirector(provider="rule_based")
-        timeline = director.generate_timeline(fact_pack, target_duration=target_duration)
-
-        if source_url:
-            timeline.source_url = source_url
-            if fmt == StoryFormat.CONTEXT_BEHIND_CLIP:
-                for beat in timeline.beats:
-                    if beat.visual_kind == VisualKind.VIDEO_CLIP and beat.video_clip is None:
-                        beat.video_clip = VideoClipSpec(start_time=0.0, end_time=8.0)
-
-        return timeline
+        return director.generate_timeline(fact_pack, target_duration=target_duration)
 
     @classmethod
     def estimate_vo_seconds(cls, narration: str) -> float:
@@ -196,6 +185,7 @@ class AgentStoryHelper:
 
         # 3. Validate via Pydantic
         timeline = StoryTimeline.model_validate(raw)
+        timeline.validate_source_footage(has_local_source_video)
 
         # 4. Post-validation normalization & layout/broadcast warnings
         warnings: List[str] = []
@@ -211,18 +201,6 @@ class AgentStoryHelper:
 
         current_t = 0.0
         for idx, beat in enumerate(timeline.beats):
-            if (
-                beat.visual_kind == VisualKind.VIDEO_CLIP
-                and not timeline.source_url
-                and not has_local_source_video
-            ):
-                beat.visual_kind = VisualKind.EDITORIAL_CARD
-                beat.video_clip = None
-                warnings.append(
-                    f"Beat '{beat.beat_id}' downgraded from video_clip to editorial_card "
-                    "because neither source_url nor --source-video was provided."
-                )
-
             director._ensure_visual_spec(beat, fact_pack, club, idx)
 
             beat.start_time = round(current_t, 2)

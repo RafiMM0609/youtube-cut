@@ -211,6 +211,9 @@ class TestStoryDirector:
         assert timeline.token_usage.total_tokens == 0
         assert timeline.token_usage.savings_percentage == 100.0
 
+        assert timeline.beats[0].visual_kind == VisualKind.EDITORIAL_CARD
+        assert timeline.beats[1].visual_kind == VisualKind.VIDEO_CLIP
+
         # Verify every beat has a non-None matching visual spec
         spec_map = {
             VisualKind.TACTICAL_2D: "tactical",
@@ -236,7 +239,7 @@ class TestStoryDirector:
             assert timeline.beats[2].visual_kind == VisualKind.LEAGUE_TABLE
             assert len(timeline.beats[2].league_table.rows) >= 4
         elif story_format == StoryFormat.UNTOLD_STORY:
-            assert all(b.visual_kind == VisualKind.EDITORIAL_CARD for b in timeline.beats)
+            assert timeline.beats[2].visual_kind == VisualKind.EDITORIAL_CARD
 
     def test_context_behind_clip_with_and_without_source_url(self):
         director = StoryDirector(provider="rule_based")
@@ -257,16 +260,17 @@ class TestStoryDirector:
         assert ctx_beat.video_clip is not None
         assert ctx_beat.video_clip.original_audio_volume == pytest.approx(0.25)
 
-        # Without source_url -> EDITORIAL_CARD fallback
+        # A script draft keeps the clip slot even before it has a source.
         pack_no_src = ContextPackager.build_fact_pack(
             topic="Momen penalti dramatis",
             story_format=StoryFormat.CONTEXT_BEHIND_CLIP,
             club_focus="PSM Makassar",
         )
         tl_no_src = director.generate_timeline(pack_no_src)
-        assert tl_no_src.beats[1].visual_kind == VisualKind.EDITORIAL_CARD
-        assert tl_no_src.beats[1].editorial_card is not None
-        assert tl_no_src.beats[1].video_clip is None
+        assert tl_no_src.beats[1].visual_kind == VisualKind.VIDEO_CLIP
+        assert tl_no_src.beats[1].video_clip is not None
+        with pytest.raises(ValueError, match="Original footage is required"):
+            tl_no_src.validate_source_footage()
 
     @patch("autoclip.director.llm_client.requests.post")
     def test_llm_two_call_flow_and_token_report(self, mock_post):
@@ -340,7 +344,7 @@ class TestStoryDirector:
             candidates=_make_candidates(count=3),
             club_focus="Persija Jakarta",
         )
-        # Remove source_url to verify normalizer downgrades video_clip -> editorial_card
+        # Remove source_url to verify generation preserves the draft clip slot.
         pack.source_url = None
 
         settings = Settings(gemini_api_key="test-gem-key")
@@ -356,9 +360,8 @@ class TestStoryDirector:
         assert timeline.token_usage.estimated_cost_usd > 0.0
         assert timeline.token_usage.savings_percentage == pytest.approx(97.58, rel=1e-2)
 
-        # Beat 2 was video_clip without source_url -> downgraded to editorial_card with spec populated
-        assert timeline.beats[1].visual_kind == VisualKind.EDITORIAL_CARD
-        assert timeline.beats[1].editorial_card is not None
+        assert timeline.beats[1].visual_kind == VisualKind.VIDEO_CLIP
+        assert timeline.beats[1].video_clip is not None
         # Beat 3 had no tactical spec in raw JSON -> normalizer populated fallback TacticalSceneSpec
         assert timeline.beats[2].tactical is not None
 

@@ -23,25 +23,27 @@ HEADER_Y_MAX = 330
 PAYLOAD_Y_MIN = 340
 PAYLOAD_Y_MAX = 1450
 
-# Bottom y=1460..1820 is reserved clean dark space for ASS subtitles & TikTok UI
+# Bottom y=1460..1820 is reserved for ASS subtitles & TikTok UI.
 SUBTITLE_SAFE_Y_MIN = 1460
 
 # ---------------------------------------------------------------------------
-# Broadcast Color Palette (The Athletic / Tifo dark sports media aesthetic)
+# Shared editorial palette for story graphics.
 # ---------------------------------------------------------------------------
-BG_SLATE = "#090F1A"
-BG_SLATE_TOP = "#0D1626"
-BG_CARD = "#111A2B"
-BG_CARD_ELEVATED = "#172338"
-BORDER_SUBTLE = "#24324A"
+STORY_PAPER = "#F5F0E5"
+STORY_INK = "#18161B"
+STORY_YELLOW = "#FFDF58"
+STORY_CORAL = "#EB5447"
+BG_CARD = "#FFF9EF"
+BG_CARD_ELEVATED = "#EFE3D0"
+BORDER_SUBTLE = "#CEBEA7"
 
-TEXT_PRIMARY = "#F8FAFC"
-TEXT_SECONDARY = "#94A3B8"
-TEXT_MUTED = "#64748B"
+TEXT_PRIMARY = STORY_INK
+TEXT_SECONDARY = "#4C433A"
+TEXT_MUTED = "#665949"
 
-ACCENT_AMBER = "#F59E0B"
+ACCENT_AMBER = STORY_YELLOW
 ACCENT_EMERALD = "#10B981"
-ACCENT_CRIMSON = "#EF4444"
+ACCENT_CRIMSON = STORY_CORAL
 ACCENT_CYAN = "#06B6D4"
 ACCENT_BLUE = "#3B82F6"
 ACCENT_ORANGE = "#F97316"
@@ -85,6 +87,12 @@ def hex_to_rgba(hex_color: str, alpha: int = 255) -> Tuple[int, int, int, int]:
     """Convert a hex color string and alpha (0-255) into an (R, G, B, A) tuple."""
     r, g, b = hex_to_rgb(hex_color)
     return (r, g, b, max(0, min(255, int(alpha))))
+
+
+def ass_color(hex_color: str, transparency: int = 0) -> str:
+    """Convert RGB into ASS's AABBGGRR style format."""
+    red, green, blue = hex_to_rgb(hex_color)
+    return f"&H{transparency:02X}{blue:02X}{green:02X}{red:02X}"
 
 
 def clamp01(value: float) -> float:
@@ -177,10 +185,10 @@ def wrap_text(
     return lines
 
 
-def create_base_canvas(bg_color: str = BG_SLATE) -> Image.Image:
-    """Create a 1080x1920 RGB canvas with a subtle broadcast slate gradient."""
+def create_base_canvas(bg_color: str = STORY_PAPER) -> Image.Image:
+    """Create a 1080x1920 RGB canvas with a warm paper gradient."""
     base_rgb = hex_to_rgb(bg_color)
-    top_rgb = hex_to_rgb(BG_SLATE_TOP)
+    top_rgb = hex_to_rgb(BG_CARD)
 
     img = Image.new("RGB", (CANVAS_WIDTH, CANVAS_HEIGHT), base_rgb)
     draw = ImageDraw.Draw(img)

@@ -132,7 +132,19 @@ class TestAgentStoryHelper:
             ],
         }
 
-        timeline, warnings = AgentStoryHelper.validate_and_normalize(minimal_payload)
+        with pytest.raises(ValueError, match="at least one video_clip"):
+            AgentStoryHelper.validate_and_normalize(minimal_payload)
+        minimal_payload["beats"].append({
+            "role": "context",
+            "visual_kind": "video_clip",
+            "narration": "",
+            "on_screen_text": "CUPLIKAN",
+            "target_duration": 1.0,
+            "video_clip": {"start_time": 2, "end_time": 3},
+        })
+        timeline, warnings = AgentStoryHelper.validate_and_normalize(
+            minimal_payload, has_local_source_video=True
+        )
 
         # Auto-filled fields
         assert timeline.story_id.startswith("story_")
@@ -145,7 +157,7 @@ class TestAgentStoryHelper:
         assert timeline.beats[1].sfx == SfxCue.NONE
         assert timeline.beats[0].start_time == 0.0
         assert timeline.beats[1].start_time == timeline.beats[0].end_time
-        assert timeline.total_duration == timeline.beats[1].end_time
+        assert timeline.total_duration == timeline.beats[-1].end_time
         assert timeline.token_usage.total_tokens == 0
         assert timeline.token_usage.savings_percentage == 100.0
 
@@ -155,7 +167,6 @@ class TestAgentStoryHelper:
         assert "editorial_card.headline exceeds 95 chars" in joined
         assert "tactical.headline exceeds 65 chars" in joined
         assert "on_screen_text exceeds 60 chars" in joined
-        assert "outside the recommended 3-6 beats range" in joined
         assert "outside the recommended 15s-55s range" in joined
 
     def test_video_clip_preserved_with_local_source_video(self):
@@ -188,20 +199,15 @@ class TestAgentStoryHelper:
             ],
         }
 
-        # Without source_url and without local source video -> downgraded
-        tl_no_src, warn_no_src = AgentStoryHelper.validate_and_normalize(
-            payload, has_local_source_video=False
-        )
-        assert tl_no_src.beats[1].visual_kind == VisualKind.EDITORIAL_CARD
-        assert any("downgraded from video_clip" in w for w in warn_no_src)
+        with pytest.raises(ValueError, match="Original footage is required"):
+            AgentStoryHelper.validate_and_normalize(payload)
 
         # With local source video -> preserved
-        tl_local, warn_local = AgentStoryHelper.validate_and_normalize(
+        tl_local, _ = AgentStoryHelper.validate_and_normalize(
             payload, has_local_source_video=True
         )
         assert tl_local.beats[1].visual_kind == VisualKind.VIDEO_CLIP
         assert tl_local.beats[1].video_clip is not None
-        assert not any("downgraded from video_clip" in w for w in warn_local)
 
 
 class TestAgentStoryCLI:
@@ -218,6 +224,8 @@ class TestAgentStoryCLI:
                 "skeleton",
                 "--format",
                 "breakdown",
+                "--url",
+                "https://www.youtube.com/watch?v=example",
                 "--topic",
                 "Pressing Tinggi Persija",
                 "--club",

@@ -22,7 +22,8 @@ from autoclip.templates.palette import (
     ACCENT_CRIMSON,
     ACCENT_CYAN,
     BG_CARD,
-    BG_SLATE,
+    STORY_INK,
+    STORY_PAPER,
     BORDER_SUBTLE,
     CANVAS_HEIGHT,
     CANVAS_WIDTH,
@@ -267,7 +268,7 @@ class TacticalBoardRenderer:
                     radius=6,
                     fill=(9, 15, 26, 200),
                 )
-                odraw.text((cx, cy), lbl, font=zone_font, fill=hex_to_rgba(TEXT_PRIMARY, 245))
+                odraw.text((cx, cy), lbl, font=zone_font, fill=hex_to_rgba(STORY_PAPER, 245), stroke_width=2, stroke_fill=STORY_INK)
 
         return Image.alpha_composite(img.convert("RGBA"), overlay).convert("RGB")
 
@@ -317,7 +318,7 @@ class TacticalBoardRenderer:
             angle = math.atan2(dy, dx)
 
             if arrow.style == "pass":
-                color = hex_to_rgb(TEXT_PRIMARY)
+                color = hex_to_rgb(STORY_PAPER)
                 draw_dashed_line(draw, (sx, sy), (cx, cy), color, width=5, dash_length=16, gap_length=10)
             elif arrow.style == "danger":
                 color = hex_to_rgb(ACCENT_CRIMSON)
@@ -334,7 +335,7 @@ class TacticalBoardRenderer:
                 draw.rounded_rectangle(
                     [mx - tw / 2 - 8, my - th / 2 - 4, mx + tw / 2 + 8, my + th / 2 + 6],
                     radius=8,
-                    fill=hex_to_rgb(BG_SLATE),
+                    fill=hex_to_rgb(STORY_PAPER),
                     outline=color,
                     width=1,
                 )
@@ -390,7 +391,7 @@ class TacticalBoardRenderer:
                 )
                 draw.ellipse(
                     [cx - r_inner, cy - r_inner, cx + r_inner, cy + r_inner],
-                    outline=hex_to_rgb(TEXT_PRIMARY),
+                    outline=hex_to_rgb(STORY_PAPER),
                     width=2,
                 )
 
@@ -398,7 +399,7 @@ class TacticalBoardRenderer:
             draw.ellipse(
                 [cx - radius, cy - radius, cx + radius, cy + radius],
                 fill=team_rgb,
-                outline=hex_to_rgb(TEXT_PRIMARY),
+                outline=hex_to_rgb(STORY_PAPER),
                 width=3,
             )
 
@@ -410,7 +411,9 @@ class TacticalBoardRenderer:
                 (cx - tw / 2.0 - bbox[0], cy - th / 2.0 - bbox[1]),
                 player.label,
                 font=label_font,
-                fill=TEXT_PRIMARY,
+                fill=STORY_PAPER,
+                stroke_width=1,
+                stroke_fill=STORY_INK,
             )
 
     @classmethod
@@ -443,7 +446,7 @@ class TacticalBoardRenderer:
     ) -> Image.Image:
         """Render a single 1080x1920 2D tactical board frame at normalized progress [0.0, 1.0]."""
         t_eased = smoothstep(progress)
-        img = create_base_canvas(BG_SLATE)
+        img = create_base_canvas()
         draw = ImageDraw.Draw(img)
 
         cls._draw_header(draw, spec)
@@ -596,7 +599,7 @@ class TacticalBoardRenderer:
         )
         draw.ellipse(
             [fx - radius, fy - radius, fx + radius, fy + radius],
-            outline=hex_to_rgb(TEXT_PRIMARY),
+            outline=hex_to_rgb(STORY_PAPER),
             width=2,
         )
 
@@ -621,12 +624,13 @@ class TacticalBoardRenderer:
                 "FREEZE FRAME",
                 kicker_font,
                 fill=amber_rgb,
-                text_color=hex_to_rgb(BG_SLATE),
+                text_color=hex_to_rgb(STORY_INK),
             )
             hl_font = get_font(42, bold=True)
             y_hl = HEADER_Y_MIN + 54
             for line in wrap_text(draw, headline, hl_font, SAFE_WIDTH)[:2]:
-                draw.text((SAFE_X_MIN, y_hl), line, font=hl_font, fill=TEXT_PRIMARY)
+                draw.text((SAFE_X_MIN, y_hl), line, font=hl_font, fill=STORY_PAPER,
+                          stroke_width=2, stroke_fill=STORY_INK)
                 y_hl += 52
 
         # High-contrast callout pill inside safe bounds
@@ -693,7 +697,7 @@ class TacticalBoardRenderer:
         tile_h = int(round(tile_w * 9 / 16))
         sheet_h = gap + rows * (tile_h + gap)
 
-        sheet = Image.new("RGB", (sheet_w, sheet_h), hex_to_rgb(BG_SLATE))
+        sheet = Image.new("RGB", (sheet_w, sheet_h), hex_to_rgb(STORY_PAPER))
         draw = ImageDraw.Draw(sheet)
         badge_font = get_font(18, bold=True)
 
@@ -738,7 +742,7 @@ class TacticalBoardRenderer:
                 draw.rounded_rectangle(
                     [tx + 6, ty + 6, tx + 16 + tw, ty + 14 + th],
                     radius=6,
-                    fill=hex_to_rgb(BG_SLATE),
+                    fill=hex_to_rgb(STORY_PAPER),
                 )
                 draw.text((tx + 11, ty + 9), label, font=badge_font, fill=TEXT_PRIMARY)
 

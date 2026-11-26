@@ -256,6 +256,21 @@ def test_stat_comparison_and_league_table(tmp_path: Path) -> None:
         assert timg.size == (1080, 1920)
 
 
+def test_closing_continues_revealing_text_after_card_entrance() -> None:
+    spec = EditorialCardSpec(
+        kicker="PILIH MOMENMU",
+        headline="Mana yang jadi titik balik?",
+        body="Gol penyama atau gol penentu?",
+        accent_color="#E11D48",
+    )
+    early = EditorialCardRenderer.render_frame(spec, role=BeatRole.ENGAGEMENT, voice_progress=0.30)
+    late = EditorialCardRenderer.render_frame(spec, role=BeatRole.ENGAGEMENT, voice_progress=0.90)
+    changed = ImageChops.difference(early, late)
+    assert changed.crop((115, 750, 905, 1260)).getbbox()  # Body and comment prompt.
+    assert changed.crop((740, 310, 950, 515)).getbbox()  # Moving question mark.
+    assert changed.crop((0, 1460, 1080, 1920)).getbbox() is None
+
+
 def test_editorial_card_entrance_animation(tmp_path: Path) -> None:
     spec = EditorialCardSpec(
         kicker="BEDAH TAKTIK",

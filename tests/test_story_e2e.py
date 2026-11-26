@@ -11,6 +11,7 @@ import pytest
 
 from autoclip.cli import main
 from autoclip.composer.timeline_composer import TimelineComposer
+from autoclip.director.agent_workflow import AgentStoryHelper
 from autoclip.pipeline.story_orchestrator import StoryOrchestrator
 from autoclip.story.models import (
     BeatRole,
@@ -67,7 +68,19 @@ def _assert_valid_vertical_mp4(video_path: Path, min_duration: float = 1.0) -> d
     return info
 
 
-def test_e2e_football_breakdown_persija(tmp_path: Path) -> None:
+@pytest.fixture
+def local_footage(tmp_path: Path) -> Path:
+    source = tmp_path / "source.mp4"
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+         "testsrc2=size=320x180:rate=30:duration=16", "-c:v", "libx264",
+         "-preset", "ultrafast", str(source)],
+        check=True,
+    )
+    return source
+
+
+def test_e2e_football_breakdown_persija(tmp_path: Path, local_footage: Path) -> None:
     """Full render of MVP 1 (football_breakdown for Persija Jakarta) offline."""
     out_dir = tmp_path / "breakdown_out"
     composer = TimelineComposer(temp_dir=tmp_path / "temp")
@@ -77,6 +90,7 @@ def test_e2e_football_breakdown_persija(tmp_path: Path) -> None:
         topic="Kenapa Lini Belakang Persija Sering Kebobolan di Menit Akhir?",
         story_format=StoryFormat.FOOTBALL_BREAKDOWN,
         output_dir=out_dir,
+        source_video_path=local_footage,
         club_focus="Persija Jakarta",
         llm_provider="rule_based",
         tts_provider="synthetic",
@@ -202,17 +216,37 @@ def test_e2e_context_behind_clip_with_local_source(tmp_path: Path) -> None:
     assert result.ass_path and Path(result.ass_path).is_file()
 
 
+def test_unavailable_footage_fails_instead_of_rendering_a_card(tmp_path, monkeypatch):
+    timeline = AgentStoryHelper.build_skeleton(
+        story_format="untold", source_url="https://www.youtube.com/watch?v=example"
+    )
+    composer = TimelineComposer(temp_dir=tmp_path)
+    beat = timeline.beats[1]
+    raw = tmp_path / "missing.mp4"
+
+    def unavailable(*args):
+        raise OSError("Source unavailable")
+
+    monkeypatch.setattr(composer.stream_downloader, "download_section", unavailable)
+    with pytest.raises(ValueError, match="Could not download original footage"):
+        composer._render_video_clip_visual(
+            beat, timeline, raw, beat.target_duration, None, tmp_path, 2, "ultrafast"
+        )
+    assert not raw.exists()
+
+
 @pytest.mark.parametrize(
     "story_format,topic",
     [
         (StoryFormat.FOOTBALL_COMPARISON, "Duel Statistik Striker Persija vs PSM"),
         (StoryFormat.FOOTBALL_WHAT_IF, "Simulasi Klasemen Akhir Liga 1 Indonesia"),
+        (StoryFormat.UNTOLD_STORY, "Kisah di balik pertandingan"),
     ],
 )
-def test_e2e_comparison_and_what_if(
-    tmp_path: Path, story_format: StoryFormat, topic: str
+def test_e2e_presets_with_local_footage(
+    tmp_path: Path, story_format: StoryFormat, topic: str, local_footage: Path
 ) -> None:
-    """Verify animated stat comparison and Liga Indonesia table render cleanly to 1080x1920 MP4."""
+    """Verify each preset renders its own analysis visual alongside source footage."""
     out_dir = tmp_path / f"out_{story_format.value}"
     composer = TimelineComposer(temp_dir=tmp_path / "temp")
     orchestrator = StoryOrchestrator(composer=composer)
@@ -221,6 +255,7 @@ def test_e2e_comparison_and_what_if(
         topic=topic,
         story_format=story_format,
         output_dir=out_dir,
+        source_video_path=local_footage,
         club_focus="Persija Jakarta",
         llm_provider="rule_based",
         tts_provider="synthetic",
@@ -233,7 +268,8 @@ def test_e2e_comparison_and_what_if(
 
 
 def test_cli_story_generate_and_run_json(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+    local_footage: Path,
 ) -> None:
     """Verify `autoclip story generate --json` and `autoclip story run --json` via CLI main()."""
     gen_json_path = tmp_path / "cli_script.json"
@@ -282,6 +318,8 @@ def test_cli_story_generate_and_run_json(
             "rule_based",
             "--tts",
             "synthetic",
+            "--source-video",
+            str(local_footage),
             "--target-dur",
             "12",
             "--preset",

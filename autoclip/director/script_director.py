@@ -52,6 +52,9 @@ _WRITER_SYSTEM_PROMPT = (
     "narration, on_screen_text, target_duration, zoom_effect ('fast_punch'|'subtle_in'|'subtle_out'|'pan_up'|'none'), "
     "sfx ('none'|'whoosh'|'whistle'|'impact'|'pop'), dan objek spec sesuai visual_kind "
     "(tactical / video_clip / freeze_callout / editorial_card / stat_comparison / league_table)."
+    " Gunakan editorial_card untuk hook dan minimal satu video_clip sebagai bukti visual "
+    "untuk semua format. Pilih rentang sumber yang relevan dari candidate_clips jika ada. "
+    "Untuk what_if, cuplikan menunjukkan kejadian nyata yang mendasari simulasi."
 )
 
 
@@ -142,12 +145,20 @@ class StoryDirector:
         club = fact_pack.club_focus or "Timnas & Liga 1"
         current_t = 0.0
 
-        for idx, beat in enumerate(timeline.beats):
-            # Downgrade video_clip when no source_url exists
-            if beat.visual_kind == VisualKind.VIDEO_CLIP and not fact_pack.source_url:
+        for beat in timeline.beats:
+            if beat.role == BeatRole.HOOK:
                 beat.visual_kind = VisualKind.EDITORIAL_CARD
                 beat.video_clip = None
 
+        if not any(beat.visual_kind == VisualKind.VIDEO_CLIP for beat in timeline.beats):
+            context = next((beat for beat in timeline.beats if beat.role == BeatRole.CONTEXT), None)
+            if context is None:
+                raise ValueError("A story without a video_clip must have a context beat for original footage.")
+            context.visual_kind = VisualKind.VIDEO_CLIP
+            context.editorial_card = None
+            context.tactical = None
+
+        for idx, beat in enumerate(timeline.beats):
             self._ensure_visual_spec(beat, fact_pack, club, idx)
 
             beat.start_time = round(current_t, 2)
@@ -214,6 +225,8 @@ class StoryDirector:
         elif kind == VisualKind.VIDEO_CLIP and beat.video_clip is None:
             clip_start = self._first_clip_start(fact_pack)
             clip_end = self._first_clip_end(fact_pack, clip_start + beat.target_duration)
+            if clip_end <= clip_start:
+                clip_end = clip_start + beat.target_duration
             beat.video_clip = VideoClipSpec(
                 start_time=clip_start,
                 end_time=clip_end,
@@ -367,54 +380,24 @@ class StoryDirector:
         self, fact_pack: FactPack, club: str, target_duration: float
     ) -> List[SceneBeat]:
         scale = max(0.75, min(1.25, target_duration / 33.2))
-        has_source = bool(fact_pack.source_url)
-        clip_start = self._first_clip_start(fact_pack)
-        clip_end = self._first_clip_end(fact_pack, clip_start + 9.5)
         snippet = (
             fact_pack.candidate_clips[0].get("snippet")
             if fact_pack.candidate_clips
             else ""
         ) or f"Detik-detik krusial {club} di lapangan."
-
-        context_narration = (
-            f"Di momen ini tensi pertandingan {club} sedang memuncak, dan keputusan sepersekian "
-            "detik langsung mengubah arah laga."
+        context_beat = SceneBeat(
+            beat_id="beat_2_context",
+            role=BeatRole.CONTEXT,
+            visual_kind=VisualKind.VIDEO_CLIP,
+            narration=(
+                f"Di momen ini tensi pertandingan {club} sedang memuncak, dan keputusan sepersekian "
+                "detik langsung mengubah arah laga."
+            ),
+            on_screen_text=fact_pack.video_title or fact_pack.topic,
+            target_duration=round(9.5 * scale, 2),
+            zoom_effect="none",
+            sfx=SfxCue.NONE,
         )
-        if has_source:
-            context_beat = SceneBeat(
-                beat_id="beat_2_context",
-                role=BeatRole.CONTEXT,
-                visual_kind=VisualKind.VIDEO_CLIP,
-                narration=context_narration,
-                on_screen_text="CUPLIKAN MOMEN KUNCI",
-                target_duration=round(9.5 * scale, 2),
-                zoom_effect="none",
-                sfx=SfxCue.NONE,
-                video_clip=VideoClipSpec(
-                    start_time=clip_start,
-                    end_time=clip_end,
-                    keep_original_audio=True,
-                    original_audio_volume=0.25 if len(context_narration) > 20 else 0.95,
-                    top_banner_text=fact_pack.video_title or fact_pack.topic,
-                ),
-            )
-        else:
-            context_beat = SceneBeat(
-                beat_id="beat_2_context",
-                role=BeatRole.CONTEXT,
-                visual_kind=VisualKind.EDITORIAL_CARD,
-                narration=context_narration,
-                on_screen_text="KONTEKS DI BALIK LAGA",
-                target_duration=round(9.5 * scale, 2),
-                zoom_effect="subtle_in",
-                sfx=SfxCue.NONE,
-                editorial_card=EditorialCardSpec(
-                    kicker="KONTEKS PERTANDINGAN",
-                    headline=fact_pack.video_title or fact_pack.topic,
-                    body=snippet[:180],
-                    accent_color="#2563EB",
-                ),
-            )
 
         return [
             SceneBeat(
