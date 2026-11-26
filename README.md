@@ -190,7 +190,11 @@ flowchart LR
 * **~3,000–5,800 tokens/video vs ~60,000 naive multimodal tokens** (tracked in every output's `token_usage` report against `naive_multimodal_baseline_tokens = 60000`, achieving **>90% token savings**).
 * **Local Pre-Filtering (`FactPack`):** Metadata, candidate clips, and top comments are filtered locally (0 LLM tokens, capped by `AUTOCLIP_MAX_FACTPACK_TOKENS`, default `2500`) before invoking the LLM.
 * **2-Stage Smart Routing:** Lightweight `filter` stage runs only when context exceeds threshold, followed by the `writer` stage outputting validated 4-beat `StoryTimeline` JSON (`hook`, `context`, `analysis`, `engagement`).
-* **0-Token Offline Fallback (`rule_based`):** Works completely offline with deterministic Indonesian football templates when no LLM API key is configured or when `AUTOCLIP_LLM_PROVIDER=rule_based`.
+* **0-Token Offline Fallback (`rule_based`):** Generates Indonesian story scripts offline when no LLM API key is configured or when `AUTOCLIP_LLM_PROVIDER=rule_based`.
+
+Every story preset requires at least one `video_clip` beat with relevant original footage, alongside the hook and analysis visuals. Use footage you have permission to reuse. Supply `source_url` or a local `--source-video`, and set the clip's start and end in source seconds. Generated scripts and skeletons include a clip slot. Review the timestamps before rendering. A missing or unavailable clip stops the workflow.
+
+AutoClip shares a cream, yellow, coral and ink palette across story graphics, clip mattes, and captions. Team colors and table status colors still identify their respective categories.
 
 ### Zero-API-Key Agent Mode (Recommended)
 
@@ -204,10 +208,10 @@ uv run autoclip story prepare --url "https://www.youtube.com/watch?v=VIDEO_ID" -
 uv run autoclip story skeleton --format breakdown --club "Persija Jakarta" --out "./output/batch_story/story_script.json"
 
 # 3. Validate & auto-normalize timings, IDs, SFX, zoom cues, and layout limits
-uv run autoclip story validate "./output/batch_story/story_script.json" --fix
+uv run autoclip story validate "./output/batch_story/story_script.json" --source-video "./source.mp4" --fix
 
 # 4. Render locally with free Edge-TTS into 1080x1920 MP4
-uv run autoclip story render "./output/batch_story/story_script.json" --tts edge --out "./output/batch_story"
+uv run autoclip story render "./output/batch_story/story_script.json" --source-video "./source.mp4" --tts edge --out "./output/batch_story"
 ```
 
 ### Standalone CLI Usage Examples (Headless / Optional API Keys)
@@ -217,13 +221,13 @@ uv run autoclip story render "./output/batch_story/story_script.json" --tts edge
 uv run autoclip story generate --topic "Gol telat Persija vs Persib di menit 89" --format breakdown --club "Persija Jakarta"
 
 # 2. Render an existing reviewed _script.json locally with TTS voice-over
-uv run autoclip story render ./output/story_xxx_script.json --tts auto
+uv run autoclip story render ./output/story_xxx_script.json --source-video "./source.mp4" --tts auto
 
 # 3. End-to-end story run (generate + TTS + 1080x1920 templates + FFmpeg compose)
 uv run autoclip story run --topic "Reaksi pelatih PSM usai laga tandang" --format context --url "https://www.youtube.com/watch?v=VIDEO_ID" --club "PSM Makassar" --out "./output/batch_story"
 
 # 4. End-to-end story run with TikTok draft upload via Tebar.app
-uv run autoclip story run --topic "Klasemen Liga 1 jika poin tandang digandakan" --format what_if --club "PSM Makassar" --out "./output/batch_story" --tebar --tebar-target "ACCOUNT_ID_TIKTOK" --tebar-draft
+uv run autoclip story run --topic "Klasemen Liga 1 jika poin tandang digandakan" --format what_if --club "PSM Makassar" --source-video "./source.mp4" --out "./output/batch_story" --tebar --tebar-target "ACCOUNT_ID_TIKTOK" --tebar-draft
 ```
 
 ### Environment Configuration Variables

@@ -3,6 +3,38 @@
 Panduan operasional untuk AI yang bekerja di repo ini. Baca `README.md` untuk
 gambaran proyek; cek `uv run autoclip <command> --help` jika flag berubah.
 
+## Pilih jalur dan pakai ulang aset
+
+- Untuk highlight dari satu URL, langsung pakai `autoclip clip`. Jalankan
+  `analyze` hanya jika user minta daftar kandidat atau perlu memilih momen manual.
+  `clip` sudah melakukan analisis sendiri.
+- Untuk video dengan narasi, pakai `autoclip story` dan pilih satu preset dari tabel.
+  Kalau sudah ada `story_script.json`, revisi beat yang diminta, lalu
+  `validate --fix` dan `render`. Pakai ulang video sumber lokal bila tersedia.
+- Opening dan closing memakai poster dengan animasi teks berdasarkan durasi TTS.
+  Opening punya bola orbit dan closing punya stiker tanda tanya. Banner cuplikan,
+  papan taktik, grafik, subtitle, dan latar `clip` memakai palet bersama.
+  Semua aset ini dibuat renderer. Langsung pakai template yang ada tanpa
+  memanggil generator aset atau mendesain ulang layout setiap batch.
+- Untuk story baru, gunakan `skeleton` lalu edit JSON. Jalankan `prepare` hanya
+  jika perlu metadata dan kandidat dari YouTube. Baca FactPack ringkas dan cek
+  frame sekitar kandidat untuk memastikan klip menunjukkan peristiwa utuh.
+  Hindari mengirim seluruh transkrip atau semua frame jika beberapa potongan
+  sudah cukup. Untuk jalur headless tanpa panggilan LLM, pilih
+  `--llm-provider rule_based` dan cek narasi serta timestamp sebelum render.
+  Edge-TTS menangani suara dan tidak memanggil LLM.
+- Simpan JSON script, manifest render, dan timestamp sumber dalam folder batch.
+  Pakai [panduan overlay ASS](docs/manual-hook-ass.md) hanya jika user meminta
+  hook teks manual untuk jalur highlight.
+
+| Preset | Pakai saat |
+| --- | --- |
+| `context` | Menjelaskan satu cuplikan asli sebagai bukti utama |
+| `breakdown` | Membedah aksi dengan papan taktik atau freeze-frame |
+| `comparison` | Membandingkan statistik pemain atau tim |
+| `untold` | Menceritakan latar pertandingan atau klub |
+| `what_if` | Menyimulasikan skenario dari kejadian nyata |
+
 ## Setup dan konfigurasi
 
 - Jalankan dari root repo. Lingkungan saat panduan dibuat: Windows PowerShell.
@@ -20,8 +52,6 @@ gambaran proyek; cek `uv run autoclip <command> --help` jika flag berubah.
 Contoh ini menggunakan PowerShell. Ganti URL dan folder batch untuk tugas baru.
 
 ```powershell
-uv run autoclip analyze "YOUTUBE_URL" --sub-lang en
-
 # Render lokal dahulu; nonaktifkan auto-publish dari konfigurasi untuk proses ini.
 $env:AUTOCLIP_TEBAR_AUTO_PUBLISH = 'false'
 uv run autoclip clip "YOUTUBE_URL" --top 5 --aspect 9:16 --mode blur_background --min-dur 20 --max-dur 40 --sub-lang en --preset veryfast --out "./output/BATCH_UNIK"
@@ -60,100 +90,6 @@ uv run autoclip clip "YOUTUBE_URL" --top 5 --aspect 9:16 --mode blur_background 
 - Hemat konteks dengan membaca metadata/transkrip relevan dan contact sheet
   secukupnya. Tidak perlu meninjau setiap frame. Jangan klaim sudah mendengarkan
   atau menonton penuh bila pemeriksaan hanya lewat teks dan gambar diam.
-
-## Contoh siap pakai: teks hook di atas video dengan event ASS
-
-ASS (Advanced SubStation Alpha) adalah file teks berisi style dan jadwal tampil
-teks. Satu baris `Dialogue` dalam bagian `[Events]` berarti satu event: kapan
-teks mulai, kapan hilang, dan bagaimana posisinya. FFmpeg menggunakan libass
-untuk membakar teks itu menjadi bagian dari gambar video.
-
-Contoh event untuk video 1080×1920:
-
-```text
-Dialogue: 1,0:00:00.00,0:00:05.00,TikTokDefault,,0,0,0,,{\an8\pos(540,390)\fs54\c&HFFFFFF&}A DIVING HEADER MAKES IT THREE!
-```
-
-- `1`: layer; lebih tinggi dari subtitle biasa yang memakai layer `0`.
-- `0:00:00.00` dan `0:00:05.00`: tampil dari detik 0 sampai 5 pada klip hasil,
-  bukan timestamp video sumber. Format waktunya jam:menit:detik.sentidetik.
-- `TikTokDefault`: style yang didefinisikan oleh `SubtitleStyler` repo ini.
-  Baris event saja belum menjadi file ASS lengkap; perlu header/style juga.
-- `\an8`: jangkar tengah atas; `\pos(540,390)`: posisi jangkar pada kanvas
-  1080×1920. Koordinat dihitung dari kiri atas.
-- `\fs54`: ukuran font 54 dalam koordinat ASS; `\c&HFFFFFF&`: warna putih.
-- Teks sesudah `}` adalah isi hook. Style repo menyediakan huruf tebal dan
-  outline hitam. Atur font, posisi, atau pecah baris jika hook terlalu panjang.
-- Durasi hook bisa 3–5 detik atau sepanjang klip, sesuai kebutuhan. Ini overlay
-  visual, bukan komentar TikTok atau suara commentary.
-
-Simpan contoh berikut sebagai `render_hook.py` di root repo. Sesuaikan sumber,
-rentang waktu, hook, dan folder tujuan sebelum menjalankannya. Input harus video
-sumber lokal yang belum diberi overlay, agar subtitle/hook tidak terbakar ganda.
-
-```python
-from pathlib import Path
-import subprocess
-
-from autoclip.core.models import AspectRatio, ClipperConfig, RenderMode
-from autoclip.processor.ffmpeg_builder import FFmpegBuilder
-from autoclip.processor.subtitle_styler import SubtitleStyler
-
-source = Path("output/BATCH_UNIK/source.mp4")
-out_dir = Path("output/BATCH_UNIK/hooked")
-start, end = 166.2, 193.4  # Detik pada video sumber, ganti untuk tiap klip.
-hook = "A DIVING HEADER MAKES IT THREE!"
-assert source.is_file(), f"Video sumber belum ada: {source}"
-assert 0 <= start < end
-out_dir.mkdir(parents=True, exist_ok=True)
-ass_path = out_dir / "clip_01.ass"
-video_path = out_dir / "clip_01.mp4"
-assert not video_path.exists(), "Gunakan nama baru agar hasil lama tidak tertimpa"
-
-# Isi dengan list SubtitleSegment bertimestamp sumber jika ingin subtitle bawah.
-# List kosong tetap membuat header dan style ASS yang dibutuhkan hook.
-subtitles = []
-SubtitleStyler.generate_ass(subtitles, start, end, ass_path)
-
-hook_duration = min(5.0, end - start)  # Ganti dengan end-start untuk tampil penuh.
-stop = SubtitleStyler._format_time(hook_duration)
-# Perlakukan hook sebagai teks biasa, bukan kode tag ASS.
-safe_hook = " ".join(hook.split()).replace("\\", "/")
-safe_hook = safe_hook.replace("{", "(").replace("}", ")")
-tags = r"{\an8\pos(540,390)\fs54\c&HFFFFFF&}"
-event = f"Dialogue: 1,0:00:00.00,{stop},TikTokDefault,,0,0,0,,{tags}{safe_hook}\n"
-with ass_path.open("a", encoding="utf-8") as f:
-    f.write(event)
-
-config = ClipperConfig(
-    target_aspect_ratio=AspectRatio.VERTICAL_9_16,
-    render_mode=RenderMode.BLUR_BACKGROUND,
-    enable_subtitles=True,  # Wajib agar builder menerapkan ASS, termasuk hook.
-    ffmpeg_preset="veryfast",
-    output_dir=str(out_dir),
-)
-cmd = FFmpegBuilder.build_command(
-    input_video=source,
-    output_video=video_path,
-    config=config,
-    start_time=start,
-    duration=end - start,
-    ass_subtitle_path=ass_path,
-)
-subprocess.run(cmd, check=True)
-print(video_path.resolve())
-```
-
-Jalankan dari root repo:
-
-```powershell
-uv run python render_hook.py
-```
-
-Contoh ini hanya merender lokal, tanpa upload dan tanpa panggilan layanan AI.
-Isi `hook` sudah ditentukan sebelum render: bisa ditulis user, AI, atau diambil
-dari subtitle. ASS/FFmpeg hanya mengatur tampilannya. Pertahankan file ASS untuk
-revisi; perubahan teks membutuhkan render ulang dari sumber.
 
 ## Upload TikTok sebagai draft
 
@@ -267,11 +203,11 @@ uv run autoclip story skeleton --format breakdown --club "Persija Jakarta" --out
 #    fakta terverifikasi (JANGAN mengarang skor/statistik!), serta visual spec kustom.
 
 # Step C: validasi & normalisasi otomatis (--fix mengisi story_id, beat_id, sfx, zoom, durasi VO, total_duration)
-uv run autoclip story validate "./output/BATCH/story_script.json" --fix
+uv run autoclip story validate "./output/BATCH/story_script.json" --source-video "./source.mp4" --fix
 
 # Step D: render lokal dengan Edge-TTS gratis (nonaktifkan auto-publish sebelum review)
 $env:AUTOCLIP_TEBAR_AUTO_PUBLISH = 'false'
-uv run autoclip story render "./output/BATCH/story_script.json" --tts edge --out "./output/BATCH"
+uv run autoclip story render "./output/BATCH/story_script.json" --source-video "./source.mp4" --tts edge --out "./output/BATCH"
 ```
 
 Setelah render, verifikasi hasil sebelum upload ke Tebar `--draft`:
@@ -298,7 +234,7 @@ Gunakan panduan ini saat menulis `tactical` (`TacticalSceneSpec`) di `story_scri
 
 - **Jangan mengarang fakta**: dilarang mengarang skor pertandingan, menit gol, nama pemain, kartu merah, atau statistik klub/pemain yang tidak ada di sumber.
 - Jika user menyediakan catatan riset atau data statistik terverifikasi, teruskan melalui `--notes-file` atau `--stats-file` saat menjalankan `autoclip story prepare` / `generate` / `run`.
-- Untuk format `context` (`context_behind_clip`), pastikan klip sumber berlisensi/diizinkan dan `source_url` valid (atau berikan `--source-video` lokal saat `validate` / `render`); jika keduanya kosong, `validate` otomatis menurunkan `video_clip` menjadi `editorial_card`.
+- Semua preset story wajib punya minimal satu beat `video_clip` dari cuplikan asli yang relevan dan diizinkan. Isi `source_url` atau berikan `--source-video` lokal saat `validate` dan `render`. Cek `video_clip.start_time` dan `end_time` terhadap detik video sumber agar momennya utuh. Untuk `what_if`, gunakan cuplikan kejadian nyata yang mendasari simulasi. Validasi atau render gagal jika syarat cuplikan tidak terpenuhi.
 - Untuk upload ke TikTok draft, gunakan aturan Tebar di atas (`--tebar --tebar-target "ACCOUNT_ID_TIKTOK" --tebar-draft` atau `autoclip tebar post ... --draft`). Jangan beralih ke mode publik jika draft gagal.
 
 ## Peta kode
