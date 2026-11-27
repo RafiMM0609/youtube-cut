@@ -19,6 +19,7 @@ from autoclip.story.models import (
     EditorialCardSpec,
     SceneBeat,
     SfxCue,
+    StoryFormat,
     StoryRenderResult,
     StoryTimeline,
     TacticalSceneSpec,
@@ -32,6 +33,14 @@ from autoclip.tts.sfx_generator import ProceduralSfxGenerator
 from autoclip.tts.synthesizer import VoiceOverSynthesizer
 
 logger = logging.getLogger(__name__)
+
+_REFRAME_FOOTAGE = (
+    "[0:v]scale=1080:1920:force_original_aspect_ratio=increase,"
+    "crop=1080:1920,boxblur=25:5,eq=brightness=-0.12,"
+    f"drawbox=x=0:y=0:w=iw:h=ih:color=0x{STORY_PAPER[1:]}@0.16:t=fill[bg];"
+    "[0:v]scale=1080:-2[fg];"
+    "[bg][fg]overlay=(W-w)/2:(H-h)/2[reframed];"
+)
 
 
 class TimelineComposer:
@@ -316,6 +325,54 @@ class TimelineComposer:
             and second.editorial_card is not None
         )
 
+    def _render_editorial_over_footage(
+        self,
+        timeline: StoryTimeline,
+        beat: SceneBeat,
+        opening: SceneBeat,
+        context: SceneBeat,
+        duration: float,
+        source_video_path: Path | None,
+        output_path: Path,
+        idx: int,
+        preset: str,
+    ) -> None:
+        """Continue the opening footage while the editorial cards appear above it."""
+        assert opening.video_clip is not None and beat.editorial_card is not None
+        assert context.editorial_card is not None
+        start = opening.video_clip.end_time + beat.start_time - opening.end_time
+        work_dir = output_path.parent
+        source, seek = self._resolve_video_source(
+            timeline, start, start + duration, source_video_path, work_dir, idx, required=True,
+        )
+        if source is None or self._probe_duration(source) + 0.05 < seek + duration:
+            raise ValueError(
+                "Source footage must continue through the editorial cards for pause_hook. "
+                "Choose an earlier action or shorten the context and analysis narration."
+            )
+        top = EditorialCardRenderer.render_footage_card(
+            context.editorial_card, work_dir / f"context_card_{idx:02d}.png",
+        )
+        inputs = ["-ss", f"{seek:.3f}", "-t", f"{duration:.3f}", "-i", str(source), "-i", str(top)]
+        graph = _REFRAME_FOOTAGE
+        if beat.role == BeatRole.ANALYSIS:
+            lower = EditorialCardRenderer.render_footage_card(
+                beat.editorial_card, work_dir / f"analysis_card_{idx:02d}.png",
+            )
+            inputs.extend(["-i", str(lower)])
+            graph += (
+                "[reframed][1:v]overlay=68:108[upper];"
+                "[upper][2:v]overlay=68:y='325+55*pow(1-min(t/0.56,1),3)'[cards];"
+            )
+        else:
+            graph += "[reframed][1:v]overlay=68:y='108+38*pow(1-min(t/0.42,1),3)'[cards];"
+        graph += "[cards]fps=30,setsar=1,format=yuv420p[v]"
+        subprocess.run([
+            "ffmpeg", "-y", "-v", "error", "-filter_complex_threads", "3", *inputs,
+            "-filter_complex", graph, "-map", "[v]", "-an", "-c:v", "libx264",
+            "-preset", preset, str(output_path),
+        ], check=True)
+
     def _resolve_video_source(
         self,
         timeline: StoryTimeline,
@@ -409,12 +466,7 @@ class TimelineComposer:
             )
         pad_dur = max(0.0, duration - slice_dur - hold) + 0.5
         filter_complex = (
-            f"[0:v]scale=1080:1920:force_original_aspect_ratio=increase,"
-            f"crop=1080:1920,boxblur=25:5,eq=brightness=-0.12,"
-            f"drawbox=x=0:y=0:w=iw:h=ih:color=0x{STORY_PAPER[1:]}@0.16:t=fill[bg];"
-            f"[0:v]scale=1080:-2[fg];"
-            f"[bg][fg]overlay=(W-w)/2:(H-h)/2[reframed];"
-            f"{overlay_video}"
+            _REFRAME_FOOTAGE + overlay_video +
             f"[with_banner]fps=30,tpad=stop_mode=clone:stop_duration={pad_dur:.3f},"
             f"trim=duration={duration:.3f},setpts=PTS-STARTPTS,setsar=1,format=yuv420p[v_out]"
         )
@@ -684,6 +736,12 @@ class TimelineComposer:
 
             # 2. Render each SceneBeat into a normalized intermediate MP4 segment
             segment_paths: List[Path] = []
+            opening = timeline.beats[0]
+            continuous_editorial = (
+                timeline.format == StoryFormat.PAUSE_HOOK
+                and len(timeline.beats) >= 3
+                and self._can_stack_editorial(timeline.beats[1], timeline.beats[2])
+            )
             for idx, beat in enumerate(timeline.beats, start=1):
                 dur = max(0.5, float(beat.actual_duration or beat.target_duration))
                 raw_vis_mp4 = work_dir / f"vis_{idx:02d}.mp4"
@@ -691,7 +749,12 @@ class TimelineComposer:
                 clip_audio_path: Optional[Path] = None
                 clip_audio_volume = 0.0
 
-                if beat.visual_kind == VisualKind.TACTICAL_2D and beat.tactical is not None:
+                if continuous_editorial and idx in (2, 3):
+                    self._render_editorial_over_footage(
+                        timeline, beat, opening, timeline.beats[1], dur, src_video,
+                        raw_vis_mp4, idx, preset,
+                    )
+                elif beat.visual_kind == VisualKind.TACTICAL_2D and beat.tactical is not None:
                     TacticalBoardRenderer.render_animation_video(
                         beat.tactical,
                         duration=dur,

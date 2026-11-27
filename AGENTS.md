@@ -32,7 +32,7 @@ gambaran proyek; cek `uv run autoclip <command> --help` jika flag berubah.
 | Preset | Pakai saat |
 | --- | --- |
 | `context` | Menjelaskan satu cuplikan asli sebagai bukti utama |
-| `pause_hook` | Buka dengan aksi, pause untuk pertanyaan, lanjutkan aksi, lalu tampilkan konteks dan analisis editorial bertumpuk |
+| `pause_hook` | Buka dengan aksi, pause untuk pertanyaan, lalu lanjutkan footage dengan kartu konteks dan analisis bertumpuk |
 | `breakdown` | Membedah aksi dengan papan taktik atau freeze-frame |
 | `comparison` | Membandingkan statistik pemain atau tim |
 | `untold` | Menceritakan latar pertandingan atau klub |
@@ -239,6 +239,7 @@ Gunakan panduan ini saat menulis `tactical` (`TacticalSceneSpec`) di `story_scri
 - Jika user menyediakan catatan riset atau data statistik terverifikasi, teruskan melalui `--notes-file` atau `--stats-file` saat menjalankan `autoclip story prepare` / `generate` / `run`.
 - Semua preset story wajib punya minimal satu beat `video_clip` dari cuplikan asli yang relevan dan diizinkan. Isi `source_url` atau berikan `--source-video` lokal saat `validate` dan `render`. Cek `video_clip.start_time` dan `end_time` terhadap detik video sumber agar momennya utuh. Untuk `what_if`, gunakan cuplikan kejadian nyata yang mendasari simulasi. Validasi atau render gagal jika syarat cuplikan tidak terpenuhi.
 - Untuk `pause_hook`, pilih satu rentang aksi utuh pada beat `hook`. Isi `video_clip.pause_at` dalam detik relatif terhadap awal cuplikan, sebelum hasil aksi terlihat. Tulis satu pertanyaan pendek di `narration` dan teks layarnya di `video_clip.top_banner_text`. Durasi pause mengikuti suara narasi, lalu aksi dan suara asli lanjut dari titik potong.
+- Saat `pause_hook` diikuti konteks dan analisis editorial, kartu tampil di atas footage yang terus berjalan mulai dari `video_clip.end_time`. Sisakan footage setelah titik itu sepanjang durasi kedua narasi.
 - Untuk upload ke TikTok draft, gunakan aturan Tebar di atas (`--tebar --tebar-target "ACCOUNT_ID_TIKTOK" --tebar-draft` atau `autoclip tebar post ... --draft`). Jangan beralih ke mode publik jika draft gagal.
 
 ## Peta kode

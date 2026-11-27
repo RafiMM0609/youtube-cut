@@ -43,6 +43,35 @@ class EditorialCardRenderer:
     """Renders 1080x1920 editorial cards and transparent top-banner overlays."""
 
     @staticmethod
+    def render_footage_card(spec: EditorialCardSpec, output_path: Path) -> Path:
+        """Create a compact translucent card for the area above match footage."""
+        width, height = SAFE_WIDTH - 8, 195
+        img = Image.new("RGBA", (width, height))
+        draw = ImageDraw.Draw(img)
+        draw.rounded_rectangle(
+            (0, 0, width - 1, height - 1), radius=22, fill=hex_to_rgba(STORY_PAPER, 235),
+        )
+        draw.rounded_rectangle((17, 22, 25, 171), radius=4, fill=STORY_CORAL)
+        draw_pill(
+            draw, (43, 18), spec.kicker.upper(), get_font(21), fill=STORY_YELLOW,
+            text_color=STORY_INK, padding_x=14, padding_y=5, radius=10,
+        )
+        headline_font = get_font(42)
+        lines = wrap_text(draw, spec.headline, headline_font, width - 85)[:2]
+        for idx, line in enumerate(lines):
+            draw.text((43, 56 + idx * 43), line, font=headline_font, fill=STORY_INK)
+        body_font = get_font(28, bold=False)
+        body_top = 61 + 43 * len(lines)
+        body = " ".join(filter(None, (spec.body, spec.quote_author)))
+        for idx, line in enumerate(wrap_text(draw, body, body_font, width - 85)):
+            y = body_top + idx * 32
+            if y + 30 > height:
+                break
+            draw.text((43, y), line, font=body_font, fill=STORY_INK)
+        img.save(output_path)
+        return output_path
+
+    @staticmethod
     def _ease_out_cubic(t: float) -> float:
         """Snappy cubic ease-out curve for sharp broadcast UI entrances."""
         clamped = max(0.0, min(1.0, t))
