@@ -271,6 +271,26 @@ def test_closing_continues_revealing_text_after_card_entrance() -> None:
     assert changed.crop((0, 1460, 1080, 1920)).getbbox() is None
 
 
+def test_stacked_editorial_keeps_context_fixed_during_analysis_entrance() -> None:
+    context = EditorialCardSpec(
+        kicker="LIGA CHAMPIONS", headline="Madrid berbalik unggul", body="Madrid 2–1 PSV",
+    )
+    analysis = EditorialCardSpec(
+        kicker="TIGA SENTUHAN", headline="Angkat. Sentuh. Voli.", body="Voli sisi luar kaki.",
+    )
+    before = EditorialCardRenderer.render_frame(context, following_card=True)
+    start = EditorialCardRenderer.render_frame(
+        analysis, progress=0.0, role=BeatRole.ANALYSIS, previous_card=context,
+    )
+    assert ImageChops.difference(before, start).getbbox() is None
+    entered = EditorialCardRenderer.render_frame(
+        analysis, role=BeatRole.ANALYSIS, previous_card=context,
+    )
+    changed = ImageChops.difference(before, entered).getbbox()
+    assert changed is not None
+    assert 440 <= changed[1] < changed[3] < 1420
+
+
 def test_editorial_card_entrance_animation(tmp_path: Path) -> None:
     spec = EditorialCardSpec(
         kicker="BEDAH TAKTIK",

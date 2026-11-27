@@ -16,6 +16,8 @@ gambaran proyek; cek `uv run autoclip <command> --help` jika flag berubah.
   papan taktik, grafik, subtitle, dan latar `clip` memakai palet bersama.
   Semua aset ini dibuat renderer. Langsung pakai template yang ada tanpa
   memanggil generator aset atau mendesain ulang layout setiap batch.
+- Jika beat `context` dan `analysis` sama-sama `editorial_card` dan berurutan,
+  renderer menahan kartu konteks di atas dan memasukkan kartu analisis di bawahnya.
 - Untuk story baru, gunakan `skeleton` lalu edit JSON. Jalankan `prepare` hanya
   jika perlu metadata dan kandidat dari YouTube. Baca FactPack ringkas dan cek
   frame sekitar kandidat untuk memastikan klip menunjukkan peristiwa utuh.
@@ -30,7 +32,7 @@ gambaran proyek; cek `uv run autoclip <command> --help` jika flag berubah.
 | Preset | Pakai saat |
 | --- | --- |
 | `context` | Menjelaskan satu cuplikan asli sebagai bukti utama |
-| `pause_hook` | Langsung ke aksi, tahan frame untuk pertanyaan, lalu lanjut dari titik yang sama |
+| `pause_hook` | Buka dengan aksi, pause untuk pertanyaan, lanjutkan aksi, lalu tampilkan konteks dan analisis editorial bertumpuk |
 | `breakdown` | Membedah aksi dengan papan taktik atau freeze-frame |
 | `comparison` | Membandingkan statistik pemain atau tim |
 | `untold` | Menceritakan latar pertandingan atau klub |

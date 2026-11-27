@@ -278,6 +278,8 @@ class TimelineComposer:
         raw_vis_mp4: Path,
         duration: float,
         preset: str,
+        previous_card: EditorialCardSpec | None = None,
+        following_card: bool = False,
     ) -> Path:
         """Render an editorial card, using measured VO length for the poster text reveal."""
         spec = beat.editorial_card or EditorialCardSpec(
@@ -294,11 +296,24 @@ class TimelineComposer:
             zoom_effect=beat.zoom_effect,
             fps=30,
             preset=preset,
+            previous_card=previous_card,
+            following_card=following_card,
+            intro_seconds=0.65 if previous_card is not None else 0.45,
             voice_seconds=(
                 self._probe_duration(Path(beat.audio_path))
                 if beat.role in (BeatRole.HOOK, BeatRole.ENGAGEMENT) and beat.audio_path
                 else None
             ),
+        )
+
+    @staticmethod
+    def _can_stack_editorial(first: SceneBeat, second: SceneBeat) -> bool:
+        return (
+            first.role == BeatRole.CONTEXT
+            and second.role == BeatRole.ANALYSIS
+            and first.visual_kind == second.visual_kind == VisualKind.EDITORIAL_CARD
+            and first.editorial_card is not None
+            and second.editorial_card is not None
         )
 
     def _resolve_video_source(
@@ -727,12 +742,20 @@ class TimelineComposer:
                         preset=preset,
                     )
                 else:
+                    previous = timeline.beats[idx - 2] if idx > 1 else None
+                    following = timeline.beats[idx] if idx < len(timeline.beats) else None
                     self._render_editorial_video(
                         beat=beat,
                         timeline=timeline,
                         raw_vis_mp4=raw_vis_mp4,
                         duration=dur,
                         preset=preset,
+                        previous_card=(
+                            previous.editorial_card
+                            if previous is not None and self._can_stack_editorial(previous, beat)
+                            else None
+                        ),
+                        following_card=following is not None and self._can_stack_editorial(beat, following),
                     )
 
                 sfx_path: Optional[Path] = None

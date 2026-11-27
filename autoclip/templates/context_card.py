@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import subprocess
-from math import cos, sin, tau
+from math import cos, pi, sin, tau
 from pathlib import Path
 from typing import Optional
 
@@ -117,6 +117,8 @@ class EditorialCardRenderer:
         *,
         elapsed_seconds: float = 0.0,
         voice_progress: float | None = None,
+        previous_card: EditorialCardSpec | None = None,
+        following_card: bool = False,
         _background: Image.Image | None = None,
     ) -> Image.Image:
         """Render a 1080x1920 editorial frame at animation progress [0.0..1.0]."""
@@ -125,12 +127,8 @@ class EditorialCardRenderer:
             return cls._render_poster(
                 spec, role, p if voice_progress is None else voice_progress, elapsed_seconds,
             )
-        e_kicker = cls._stage_progress(p, 0.00, 0.35)
-        e_hl = cls._stage_progress(p, 0.12, 0.58)
-        e_box = cls._stage_progress(p, 0.32, 1.00)
-
         accent_rgb = hex_to_rgb(STORY_CORAL)
-        base_rgb = _background if _background is not None else cls._build_background(spec, accent_rgb)
+        base_rgb = _background if _background is not None else cls._build_background(previous_card or spec, accent_rgb)
         base_rgba = base_rgb.convert("RGBA")
 
         # Static footer watermark above subtitle safe zone
@@ -145,6 +143,24 @@ class EditorialCardRenderer:
         fg = Image.new("RGBA", (CANVAS_WIDTH, CANVAS_HEIGHT), (0, 0, 0, 0))
         draw = ImageDraw.Draw(fg)
 
+        top = HEADER_Y_MIN + 20
+        if previous_card is not None:
+            top = cls._draw_editorial_section(draw, previous_card, 1.0, top, 710) + 65
+            top += round(42 * (1 - p) - 12 * sin(pi * p))
+        bottom = 710 if following_card else PAYLOAD_Y_MAX - 36
+        cls._draw_editorial_section(draw, spec, p, top, bottom)
+        return Image.alpha_composite(base_rgba, fg).convert("RGB")
+
+    @classmethod
+    def _draw_editorial_section(
+        cls, draw: ImageDraw.ImageDraw, spec: EditorialCardSpec, p: float, top: int, bottom: int,
+    ) -> int:
+        """Draw one section and return its settled bottom for stacking."""
+        e_kicker = cls._stage_progress(p, 0.00, 0.35)
+        e_hl = cls._stage_progress(p, 0.12, 0.58)
+        e_box = cls._stage_progress(p, 0.32, 1.00)
+
+        accent_rgb = hex_to_rgb(STORY_CORAL)
         kicker_font = get_font(24, bold=True)
         kicker_text = spec.kicker.upper()
 
@@ -155,7 +171,7 @@ class EditorialCardRenderer:
         a_box = int(round(255 * e_box))
         dy_box = int(round((1.0 - e_box) * 44))
 
-        y_cursor = HEADER_Y_MIN + 20
+        y_cursor = top
         if a_kicker > 0:
             draw_pill(
                 draw,
@@ -189,14 +205,15 @@ class EditorialCardRenderer:
             )
         y_cursor += 34
 
-        if (spec.body or spec.quote_author) and a_box > 0:
+        card_h = 0
+        if spec.body or spec.quote_author:
             body_font = get_font(34, bold=False)
             author_font = get_font(26, bold=True)
             body_lines = wrap_text(draw, spec.body or "", body_font, SAFE_WIDTH - 84)[:10]
             card_h = max(120, 48 + len(body_lines) * 48 + (56 if spec.quote_author else 0))
-            card_h = min(card_h, PAYLOAD_Y_MAX - y_cursor)
+            card_h = min(card_h, bottom - y_cursor)
             box_y = y_cursor + dy_box
-            if card_h >= 120:
+            if card_h >= 120 and a_box > 0:
                 draw.rounded_rectangle(
                     [SAFE_X_MIN, box_y, SAFE_X_MAX, box_y + card_h],
                     radius=22,
@@ -225,7 +242,7 @@ class EditorialCardRenderer:
                         fill=cls._rgba(accent_rgb, a_box),
                     )
 
-        return Image.alpha_composite(base_rgba, fg).convert("RGB")
+        return y_cursor + (card_h if card_h >= 120 else 0)
 
     @classmethod
     def _render_poster(
@@ -345,6 +362,8 @@ class EditorialCardRenderer:
         preset: str = "veryfast",
         intro_seconds: float = 0.45,
         voice_seconds: float | None = None,
+        previous_card: EditorialCardSpec | None = None,
+        following_card: bool = False,
     ) -> Path:
         """Stream a snappy ~0.45s entrance animation + subtle camera motion directly to FFmpeg."""
         out = Path(output_mp4)
@@ -354,12 +373,14 @@ class EditorialCardRenderer:
         voice_span = min(duration, voice_seconds if voice_seconds and voice_seconds > 0 else duration)
         background = (
             None if role in (BeatRole.HOOK, BeatRole.ENGAGEMENT)
-            else cls._build_background(spec, hex_to_rgb(STORY_CORAL))
+            else cls._build_background(previous_card or spec, hex_to_rgb(STORY_CORAL))
         )
 
         # Optional single-pass FFmpeg camera motion on top of animated card frames
         dur_safe = max(0.5, duration)
-        if zoom_effect == "fast_punch":
+        if previous_card is not None or following_card:
+            vf = "setsar=1"
+        elif zoom_effect == "fast_punch":
             vf = (
                 f"scale=w='trunc(1080*(1.08-0.08*min(1,t/0.45))/2)*2':h=-2:eval=frame,"
                 "crop=1080:1920:(iw-1080)/2:(ih-1920)/2,setsar=1"
@@ -430,13 +451,17 @@ class EditorialCardRenderer:
                     speech = min(1.0, elapsed / max(1 / fps, voice_span - 1 / fps))
                     frame_bytes = cls.render_frame(
                         spec=spec, progress=prog, role=role, elapsed_seconds=elapsed,
-                        voice_progress=speech, _background=background,
+                        voice_progress=speech, previous_card=previous_card,
+                        following_card=following_card, _background=background,
                     ).tobytes()
                     if prog == 1.0 and (role != BeatRole.ENGAGEMENT or speech == 1.0):
                         final_bytes = frame_bytes
                 else:
                     if final_bytes is None:
-                        final_bytes = cls.render_frame(spec=spec, progress=1.0, role=role).tobytes()
+                        final_bytes = cls.render_frame(
+                            spec=spec, progress=1.0, role=role, previous_card=previous_card,
+                            following_card=following_card, _background=background,
+                        ).tobytes()
                     frame_bytes = final_bytes
                 proc.stdin.write(frame_bytes)
             proc.stdin.close()
