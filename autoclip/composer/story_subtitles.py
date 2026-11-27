@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import List
 
 from autoclip.processor.subtitle_styler import SubtitleStyler
-from autoclip.story.models import StoryTimeline
+from autoclip.story.models import StoryTimeline, VisualKind
 from autoclip.templates.palette import STORY_INK, STORY_PAPER, STORY_YELLOW, ass_color
 
 
@@ -83,6 +83,11 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
             win_start = beat.start_time
             win_end = max(win_start + 0.2, beat.end_time - 0.15)
+            clip = beat.video_clip if beat.visual_kind == VisualKind.VIDEO_CLIP else None
+            if clip is not None and clip.pause_at is not None:
+                win_start += round(clip.pause_at * 30) / 30
+                hold = (beat.end_time - beat.start_time) - (clip.end_time - clip.start_time)
+                win_end = win_start + max(0.2, hold - 0.15)
             win_dur = win_end - win_start
 
             chunks = cls._chunk_words(narration)

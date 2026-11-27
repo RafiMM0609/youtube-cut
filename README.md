@@ -175,12 +175,13 @@ flowchart LR
     F --> G["Tebar.app Draft / Publish"]
 ```
 
-### 5 Content Formats
+### 6 Content Formats
 
 | CLI `--format` | Schema Value (`StoryFormat`) | Visual Style & Narrative Focus |
 | :--- | :--- | :--- |
 | `breakdown` | `football_breakdown` | 2D Tactical Pitch animation & freeze-frame spotlight callouts. |
 | `context` | `context_behind_clip` | Licensed interview/press-conference clip + top context banner + original narration. |
+| `pause_hook` | `pause_hook` | Opens on the action, freezes for a short spoken question, then resumes the same clip. |
 | `comparison` | `football_comparison` | Animated head-to-head player/club metric bars. |
 | `untold` | `untold_story` | Editorial journalism cards & Ken Burns parallax storytelling. |
 | `what_if` | `football_what_if` | Liga Indonesia promotion/relegation standings simulation & hypothetical narrative. |

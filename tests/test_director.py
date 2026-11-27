@@ -190,7 +190,7 @@ class TestHybridLLMClient:
 
 class TestStoryDirector:
     @pytest.mark.parametrize("story_format", list(StoryFormat))
-    def test_rule_based_all_five_formats(self, story_format: StoryFormat):
+    def test_rule_based_all_formats(self, story_format: StoryFormat):
         pack = ContextPackager.build_fact_pack(
             topic="Analisis performa Liga 1 pekan ke-28",
             story_format=story_format,
@@ -211,8 +211,14 @@ class TestStoryDirector:
         assert timeline.token_usage.total_tokens == 0
         assert timeline.token_usage.savings_percentage == 100.0
 
-        assert timeline.beats[0].visual_kind == VisualKind.EDITORIAL_CARD
-        assert timeline.beats[1].visual_kind == VisualKind.VIDEO_CLIP
+        if story_format == StoryFormat.PAUSE_HOOK:
+            assert timeline.beats[0].visual_kind == VisualKind.VIDEO_CLIP
+            assert timeline.beats[0].video_clip.pause_at == 2
+            assert timeline.beats[0].narration
+            timeline.validate_source_footage(has_local_source_video=True)
+        else:
+            assert timeline.beats[0].visual_kind == VisualKind.EDITORIAL_CARD
+            assert timeline.beats[1].visual_kind == VisualKind.VIDEO_CLIP
 
         # Verify every beat has a non-None matching visual spec
         spec_map = {

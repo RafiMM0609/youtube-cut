@@ -12,6 +12,7 @@ class StoryFormat(str, Enum):
     UNTOLD_STORY = "untold_story"
     FOOTBALL_COMPARISON = "football_comparison"
     CONTEXT_BEHIND_CLIP = "context_behind_clip"
+    PAUSE_HOOK = "pause_hook"
     FOOTBALL_WHAT_IF = "football_what_if"
 
 
@@ -177,6 +178,7 @@ class VideoClipSpec(BaseModel):
         description="Source audio gain (e.g. 0.22 when ducked under VO, 1.0 when speaking directly)",
     )
     top_banner_text: Optional[str] = None
+    pause_at: Optional[float] = Field(default=None, ge=1 / 30, description="Seconds into the clip before holding for narration.")
 
 
 class SceneBeat(BaseModel):
@@ -278,10 +280,24 @@ class StoryTimeline(BaseModel):
             raise ValueError("Every story preset requires at least one video_clip beat with original footage.")
         if not has_local_source_video and not (self.source_url or "").strip():
             raise ValueError("Original footage is required. Set source_url or pass --source-video.")
+        if self.format == StoryFormat.PAUSE_HOOK:
+            opening = self.beats[0]
+            if (
+                opening.role != BeatRole.HOOK
+                or opening.visual_kind != VisualKind.VIDEO_CLIP
+                or opening.video_clip is None
+                or opening.video_clip.pause_at is None
+            ):
+                raise ValueError("pause_hook requires a video_clip opening with pause_at.")
         for beat in clips:
             clip = beat.video_clip
             if clip is None or clip.end_time <= clip.start_time:
                 raise ValueError(f"Beat '{beat.beat_id}' needs video_clip start_time and end_time in source seconds (end > start).")
+            if clip.pause_at is not None:
+                if round(clip.pause_at * 30) >= round((clip.end_time - clip.start_time) * 30):
+                    raise ValueError(f"Beat '{beat.beat_id}' needs footage after pause_at.")
+                if not beat.narration.strip():
+                    raise ValueError(f"Beat '{beat.beat_id}' needs narration for the pause.")
 
 
 class StoryRenderResult(BaseModel):

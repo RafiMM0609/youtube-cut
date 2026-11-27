@@ -11,7 +11,7 @@ gambaran proyek; cek `uv run autoclip <command> --help` jika flag berubah.
 - Untuk video dengan narasi, pakai `autoclip story` dan pilih satu preset dari tabel.
   Kalau sudah ada `story_script.json`, revisi beat yang diminta, lalu
   `validate --fix` dan `render`. Pakai ulang video sumber lokal bila tersedia.
-- Opening dan closing memakai poster dengan animasi teks berdasarkan durasi TTS.
+- Opening standar dan closing memakai poster dengan animasi teks berdasarkan durasi TTS.
   Opening punya bola orbit dan closing punya stiker tanda tanya. Banner cuplikan,
   papan taktik, grafik, subtitle, dan latar `clip` memakai palet bersama.
   Semua aset ini dibuat renderer. Langsung pakai template yang ada tanpa
@@ -30,6 +30,7 @@ gambaran proyek; cek `uv run autoclip <command> --help` jika flag berubah.
 | Preset | Pakai saat |
 | --- | --- |
 | `context` | Menjelaskan satu cuplikan asli sebagai bukti utama |
+| `pause_hook` | Langsung ke aksi, tahan frame untuk pertanyaan, lalu lanjut dari titik yang sama |
 | `breakdown` | Membedah aksi dengan papan taktik atau freeze-frame |
 | `comparison` | Membandingkan statistik pemain atau tim |
 | `untold` | Menceritakan latar pertandingan atau klub |
@@ -235,6 +236,7 @@ Gunakan panduan ini saat menulis `tactical` (`TacticalSceneSpec`) di `story_scri
 - **Jangan mengarang fakta**: dilarang mengarang skor pertandingan, menit gol, nama pemain, kartu merah, atau statistik klub/pemain yang tidak ada di sumber.
 - Jika user menyediakan catatan riset atau data statistik terverifikasi, teruskan melalui `--notes-file` atau `--stats-file` saat menjalankan `autoclip story prepare` / `generate` / `run`.
 - Semua preset story wajib punya minimal satu beat `video_clip` dari cuplikan asli yang relevan dan diizinkan. Isi `source_url` atau berikan `--source-video` lokal saat `validate` dan `render`. Cek `video_clip.start_time` dan `end_time` terhadap detik video sumber agar momennya utuh. Untuk `what_if`, gunakan cuplikan kejadian nyata yang mendasari simulasi. Validasi atau render gagal jika syarat cuplikan tidak terpenuhi.
+- Untuk `pause_hook`, pilih satu rentang aksi utuh pada beat `hook`. Isi `video_clip.pause_at` dalam detik relatif terhadap awal cuplikan, sebelum hasil aksi terlihat. Tulis satu pertanyaan pendek di `narration` dan teks layarnya di `video_clip.top_banner_text`. Durasi pause mengikuti suara narasi, lalu aksi dan suara asli lanjut dari titik potong.
 - Untuk upload ke TikTok draft, gunakan aturan Tebar di atas (`--tebar --tebar-target "ACCOUNT_ID_TIKTOK" --tebar-draft` atau `autoclip tebar post ... --draft`). Jangan beralih ke mode publik jika draft gagal.
 
 ## Peta kode

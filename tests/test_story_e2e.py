@@ -73,8 +73,9 @@ def local_footage(tmp_path: Path) -> Path:
     source = tmp_path / "source.mp4"
     subprocess.run(
         ["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
-         "testsrc2=size=320x180:rate=30:duration=16", "-c:v", "libx264",
-         "-preset", "ultrafast", str(source)],
+         "testsrc2=size=320x180:rate=30:duration=16", "-f", "lavfi", "-i",
+         "sine=frequency=440:sample_rate=44100:duration=16", "-c:v", "libx264",
+         "-preset", "ultrafast", "-c:a", "aac", str(source)],
         check=True,
     )
     return source
@@ -233,6 +234,36 @@ def test_unavailable_footage_fails_instead_of_rendering_a_card(tmp_path, monkeyp
             beat, timeline, raw, beat.target_duration, None, tmp_path, 2, "ultrafast"
         )
     assert not raw.exists()
+
+
+def test_pause_hook_holds_and_resumes_the_same_clip(tmp_path: Path, local_footage: Path) -> None:
+    timeline = AgentStoryHelper.build_skeleton(story_format="pause_hook")
+    hook = timeline.beats[0]
+    timeline.beats = [hook]
+    hook.video_clip.start_time = 1
+    hook.video_clip.end_time = 3
+    hook.video_clip.pause_at = 1
+    hook.narration = "Apa yang terjadi?"
+    result = TimelineComposer(temp_dir=tmp_path / "temp").compose(
+        timeline, tmp_path / "render", source_video_path=local_footage,
+        tts_synthesizer=VoiceOverSynthesizer(provider="synthetic"), preset="ultrafast",
+    )
+    path = Path(result.video_path)
+    _assert_valid_vertical_mp4(path, min_duration=2)
+    resume = hook.actual_duration - 1
+
+    def frame_at(seconds):
+        return subprocess.check_output([
+            "ffmpeg", "-v", "error", "-ss", str(seconds), "-i", str(path),
+            "-frames:v", "1", "-vf", "crop=540:300:270:800,scale=54:30",
+            "-f", "rawvideo", "-pix_fmt", "gray", "-",
+        ])
+
+    first, held, resumed = (frame_at(t) for t in (1.13, resume - 0.15, resume + 0.45))
+    assert all(len(frame) == 54 * 30 for frame in (first, held, resumed))
+    assert sum(abs(a - b) for a, b in zip(first, held)) / len(first) < 2
+    assert sum(abs(a - b) for a, b in zip(held, resumed)) / len(held) > 3
+    assert ",0:00:01.00," in Path(result.ass_path).read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize(

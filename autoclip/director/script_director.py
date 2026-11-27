@@ -52,9 +52,11 @@ _WRITER_SYSTEM_PROMPT = (
     "narration, on_screen_text, target_duration, zoom_effect ('fast_punch'|'subtle_in'|'subtle_out'|'pan_up'|'none'), "
     "sfx ('none'|'whoosh'|'whistle'|'impact'|'pop'), dan objek spec sesuai visual_kind "
     "(tactical / video_clip / freeze_callout / editorial_card / stat_comparison / league_table)."
-    " Gunakan editorial_card untuk hook dan minimal satu video_clip sebagai bukti visual "
+    " Gunakan editorial_card untuk hook kecuali pada pause_hook, dan minimal satu video_clip sebagai bukti visual "
     "untuk semua format. Pilih rentang sumber yang relevan dari candidate_clips jika ada. "
     "Untuk what_if, cuplikan menunjukkan kejadian nyata yang mendasari simulasi."
+    " Untuk pause_hook, tulis pertanyaan pembuka yang singkat tanpa membocorkan hasil, "
+    "dan pilih satu rentang aksi utuh dengan video_clip.pause_at relatif terhadap awal klip."
 )
 
 
@@ -120,7 +122,7 @@ class StoryDirector:
             calls.append(writer_call)
 
             raw_timeline.setdefault("story_id", f"story_{uuid.uuid4().hex[:8]}")
-            raw_timeline.setdefault("format", fact_pack.format.value)
+            raw_timeline["format"] = fact_pack.format.value
             raw_timeline.setdefault("club_focus", fact_pack.club_focus)
             raw_timeline.setdefault("language", fact_pack.language)
             raw_timeline.setdefault("source_url", fact_pack.source_url)
@@ -145,8 +147,24 @@ class StoryDirector:
         club = fact_pack.club_focus or "Timnas & Liga 1"
         current_t = 0.0
 
+        if timeline.format == StoryFormat.PAUSE_HOOK:
+            opening = timeline.beats[0]
+            if opening.role != BeatRole.HOOK:
+                raise ValueError("pause_hook requires a hook as the first beat.")
+            opening.visual_kind = VisualKind.VIDEO_CLIP
+            opening.editorial_card = None
+            self._ensure_visual_spec(opening, fact_pack, club, 0)
+            clip = opening.video_clip
+            assert clip is not None
+            if clip.pause_at is None:
+                clip.pause_at = min(2.0, (clip.end_time - clip.start_time) / 2)
+            if not opening.narration.strip():
+                opening.narration = "Menurutmu, apa yang terjadi setelah ini?"
+            clip.top_banner_text = clip.top_banner_text or opening.on_screen_text or opening.narration
+            clip.original_audio_volume = 0.7
+
         for beat in timeline.beats:
-            if beat.role == BeatRole.HOOK:
+            if beat.role == BeatRole.HOOK and timeline.format != StoryFormat.PAUSE_HOOK:
                 beat.visual_kind = VisualKind.EDITORIAL_CARD
                 beat.video_clip = None
 
@@ -263,6 +281,15 @@ class StoryDirector:
             beats = self._beats_context_behind_clip(fact_pack, club, target_duration)
             hook_line = f"Jangan cuma lihat cuplikannya—ini cerita di balik momen {club}!"
             question = f"Setuju nggak kalau momen {club} ini jadi titik balik musim?"
+        elif fmt == StoryFormat.PAUSE_HOOK:
+            beats = self._beats_context_behind_clip(fact_pack, club, target_duration)
+            hook_line = "Menurutmu, apa yang terjadi setelah ini?"
+            beats[0].narration = hook_line
+            beats[0].on_screen_text = hook_line
+            beats[0].sfx = SfxCue.NONE
+            beats[0].target_duration = beats[1].target_duration
+            beats[1].visual_kind = VisualKind.EDITORIAL_CARD
+            question = "Bagian mana yang paling menentukan menurutmu?"
         elif fmt == StoryFormat.FOOTBALL_COMPARISON:
             beats = self._beats_football_comparison(fact_pack, club, target_duration)
             hook_line = f"Angka nggak bisa bohong: duel data panas {club}!"

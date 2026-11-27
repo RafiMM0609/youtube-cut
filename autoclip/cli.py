@@ -911,6 +911,7 @@ def main():
         "what_if",
         "football_breakdown",
         "context_behind_clip",
+        "pause_hook",
         "football_comparison",
         "untold_story",
         "football_what_if",

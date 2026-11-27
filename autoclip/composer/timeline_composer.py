@@ -98,14 +98,18 @@ class TimelineComposer:
                     return True
         return False
 
-    @staticmethod
-    def _recompute_timings(timeline: StoryTimeline) -> None:
+    def _recompute_timings(self, timeline: StoryTimeline) -> None:
         """Recompute start_time, end_time, and total_duration from beat durations."""
         cursor = 0.0
         for beat in timeline.beats:
             dur = max(0.5, float(beat.actual_duration or beat.target_duration))
             if beat.visual_kind == VisualKind.VIDEO_CLIP and beat.video_clip is not None:
                 dur = max(dur, beat.video_clip.end_time - beat.video_clip.start_time)
+                if beat.video_clip.pause_at is not None:
+                    vo_duration = self._probe_duration(Path(beat.audio_path)) if beat.audio_path else 0.0
+                    if vo_duration <= 0:
+                        raise ValueError(f"Cannot time pause in '{beat.beat_id}' without narration audio.")
+                    dur = beat.video_clip.end_time - beat.video_clip.start_time + vo_duration + 0.18
             beat.actual_duration = round(dur, 2)
             beat.start_time = round(cursor, 2)
             cursor = round(cursor + dur, 2)
@@ -373,14 +377,29 @@ class TimelineComposer:
             output_path=banner_png,
         )
 
-        pad_dur = max(0.0, duration - slice_dur) + 0.5
+        pause_at = beat.video_clip.pause_at
+        hold = max(0.0, duration - req_dur) if pause_at is not None else 0.0
+        overlay_video = "[reframed][1:v]overlay=0:0[with_banner];"
+        if pause_at is not None:
+            cut_frames = round(pause_at * 30)
+            hold_frames = round(hold * 30)
+            overlay_video = (
+                "[reframed]fps=30,split[pre][post];"
+                f"[pre]trim=end_frame={cut_frames},setpts=PTS-STARTPTS,"
+                f"tpad=stop_mode=clone:stop={hold_frames}[held];"
+                f"[post]trim=start_frame={cut_frames},setpts=PTS-STARTPTS[resumed];"
+                "[held][resumed]concat=n=2:v=1:a=0[paused];"
+                f"[paused][1:v]overlay=0:0:enable='gte(t,{cut_frames / 30:.6f})"
+                f"*lt(t,{(cut_frames + hold_frames) / 30:.6f})'[with_banner];"
+            )
+        pad_dur = max(0.0, duration - slice_dur - hold) + 0.5
         filter_complex = (
             f"[0:v]scale=1080:1920:force_original_aspect_ratio=increase,"
             f"crop=1080:1920,boxblur=25:5,eq=brightness=-0.12,"
             f"drawbox=x=0:y=0:w=iw:h=ih:color=0x{STORY_PAPER[1:]}@0.16:t=fill[bg];"
             f"[0:v]scale=1080:-2[fg];"
             f"[bg][fg]overlay=(W-w)/2:(H-h)/2[reframed];"
-            f"[reframed][1:v]overlay=0:0[with_banner];"
+            f"{overlay_video}"
             f"[with_banner]fps=30,tpad=stop_mode=clone:stop_duration={pad_dur:.3f},"
             f"trim=duration={duration:.3f},setpts=PTS-STARTPTS,setsar=1,format=yuv420p[v_out]"
         )
@@ -441,6 +460,15 @@ class TimelineComposer:
                 "pcm_s16le",
                 str(clip_audio_wav),
             ]
+            if pause_at is not None:
+                cut = cut_frames / 30
+                audio_cmd[-1:-1] = [
+                    "-af",
+                    f"asplit[pre][post];[pre]atrim=end={cut:.6f},asetpts=PTS-STARTPTS,"
+                    f"apad=pad_dur={hold_frames / 30:.6f}[held];"
+                    f"[post]atrim=start={cut:.6f},asetpts=PTS-STARTPTS[resumed];"
+                    "[held][resumed]concat=n=2:v=0:a=1",
+                ]
             subprocess.run(audio_cmd, check=True)
             if clip_audio_wav.is_file():
                 return clip_audio_wav
@@ -526,6 +554,7 @@ class TimelineComposer:
         clip_audio_path: Optional[Path],
         clip_audio_volume: float,
         preset: str,
+        vo_delay_seconds: float = 0.0,
     ) -> Path:
         """Mux visual MP4 with mixed 44.1kHz stereo audio (silent base + VO + SFX + ducked clip)."""
         cmd: List[str] = [
@@ -550,7 +579,7 @@ class TimelineComposer:
             cmd.extend(["-i", str(vo_path)])
             filter_parts.append(
                 f"[{input_idx}:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,"
-                f"volume=1.0[a_vo]"
+                f"adelay={round(vo_delay_seconds * 1000)}:all=1,volume=1.0[a_vo]"
             )
             mix_inputs.append("[a_vo]")
             input_idx += 1
@@ -636,8 +665,7 @@ class TimelineComposer:
             if tts_synthesizer is not None or self._needs_audio_synthesis(timeline):
                 synthesizer = tts_synthesizer or VoiceOverSynthesizer()
                 synthesizer.populate_timeline_audio(timeline, work_dir / "vo")
-            else:
-                self._recompute_timings(timeline)
+            self._recompute_timings(timeline)
 
             # 2. Render each SceneBeat into a normalized intermediate MP4 segment
             segment_paths: List[Path] = []
@@ -724,6 +752,11 @@ class TimelineComposer:
                     clip_audio_path=clip_audio_path,
                     clip_audio_volume=clip_audio_volume,
                     preset=preset,
+                    vo_delay_seconds=(
+                        round(beat.video_clip.pause_at * 30) / 30
+                        if beat.visual_kind == VisualKind.VIDEO_CLIP and beat.video_clip
+                        and beat.video_clip.pause_at is not None else 0.0
+                    ),
                 )
                 segment_paths.append(seg_mp4)
 
