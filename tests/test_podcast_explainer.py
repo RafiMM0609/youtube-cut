@@ -10,6 +10,7 @@ from autoclip.composer.podcast_explainer import (
     make_hook_overlay,
     make_paper_base,
     render_explainer_scene_frame,
+    render_podcast_preview_sheet,
 )
 from autoclip.director.agent_workflow import AgentStoryHelper
 from autoclip.story.models import PodcastExplainerScene, StoryFormat
@@ -79,3 +80,14 @@ def test_podcast_explainer_slide_expr_and_all_scene_frames(tmp_path: Path):
     assert "#FAFAFA" in content
     assert "window.__setTime" in content
     assert "<circle" in content
+
+    # Verify fast scene preview sheet builder (Pillow fallback mode for deterministic unit test speed)
+    preview_info = render_podcast_preview_sheet(
+        skeleton,
+        tmp_path / "preview_svg.jpg",
+        work_dir=tmp_path / "tmp_prev",
+        prefer_html=False,
+    )
+    assert preview_info["scene_count"] == 3
+    assert preview_info["theme"] == "swiss_minimal"
+    assert Path(preview_info["output_path"]).is_file()

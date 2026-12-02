@@ -537,6 +537,90 @@ def cmd_story_inspect(args):
     )
 
 
+def cmd_story_preview_svg(args):
+    """Capture 1 peak snapshot per podcast_explainer scene into a fast visual review sheet."""
+    from autoclip.composer.podcast_explainer import render_podcast_preview_sheet
+    from autoclip.story.models import StoryTimeline
+
+    script_path = Path(args.script_json)
+    if not script_path.is_file():
+        console.print(f"[bold red]File not found:[/bold red] {script_path}")
+        sys.exit(1)
+
+    try:
+        timeline = StoryTimeline.model_validate_json(script_path.read_text(encoding="utf-8"))
+        out_path = Path(args.out) if args.out else script_path.parent / "preview_svg.jpg"
+        info = render_podcast_preview_sheet(
+            timeline,
+            out_path,
+            sample_offset=args.offset,
+            tile_width=args.tile_width,
+        )
+    except Exception as e:
+        console.print(f"[bold red]Preview SVG failed:[/bold red] {e}")
+        sys.exit(1)
+
+    if args.json:
+        print(json.dumps(info, indent=2, ensure_ascii=False))
+        return
+
+    console.print(
+        Panel(
+            f"[bold green]✓ SVG Scene Preview Generated[/bold green]\n"
+            f"[dim]Scenes:[/dim] [cyan]{info['scene_count']}[/cyan] ({info['cols']}x{info['rows']} @ {info['tile_size'][0]}x{info['tile_size'][1]})"
+            f" | [dim]Theme:[/dim] {info['theme']} | [dim]Engine:[/dim] {info['engine']}\n"
+            f"[dim]Saved To:[/dim] [underline]{info['output_path']}[/underline]",
+            expand=False,
+        )
+    )
+
+
+def cmd_story_transcribe(args):
+    """Transcribe a local audio/video clip slice using local faster-whisper (word-level timestamps)."""
+    from autoclip.extractors.whisper_transcriber import transcribe_media
+
+    media_path = Path(args.media)
+    if not media_path.is_file():
+        console.print(f"[bold red]Media file not found:[/bold red] {media_path}")
+        sys.exit(1)
+
+    out_json = Path(args.out) if args.out else media_path.parent / f"{media_path.stem}_transcript.json"
+    out_srt = Path(args.srt) if args.srt else None
+
+    try:
+        info = transcribe_media(
+            media_path,
+            start=args.start,
+            end=args.end,
+            model_size=args.model,
+            language=args.lang,
+            device=args.device,
+            compute_type=args.compute_type,
+            word_timestamps=not args.no_words,
+            out_json=out_json,
+            out_srt=out_srt,
+        )
+    except Exception as e:
+        console.print(f"[bold red]Transcribe failed:[/bold red] {e}")
+        sys.exit(1)
+
+    if args.json:
+        print(json.dumps(info, indent=2, ensure_ascii=False))
+        return
+
+    srt_line = f"\n[dim]SRT:[/dim] [underline]{info['out_srt']}[/underline]" if info.get("out_srt") else ""
+    console.print(
+        Panel(
+            f"[bold green]✓ Local Whisper Transcript Ready[/bold green]\n"
+            f"[dim]Model:[/dim] [cyan]{info['model']}[/cyan] ({info['device']}/{info['compute_type']})"
+            f" | [dim]Lang:[/dim] {info['language']} ({info['language_probability']:.0%})"
+            f" | [dim]Segments:[/dim] [cyan]{info['segment_count']}[/cyan]\n"
+            f"[dim]JSON:[/dim] [underline]{info['out_json']}[/underline]{srt_line}",
+            expand=False,
+        )
+    )
+
+
 def cmd_story_prepare(args):
     """Extracts local YouTube signals into a token-budgeted FactPack JSON (0 LLM calls)."""
     if not args.topic and not args.url:
@@ -1059,6 +1143,38 @@ def main():
     p_story_inspect.add_argument("--out", required=True, help="Output JPEG path for the contact sheet")
     p_story_inspect.add_argument("--json", action="store_true", help="Output raw metadata JSON")
     p_story_inspect.set_defaults(func=cmd_story_inspect)
+
+    p_story_preview_svg = story_sub.add_parser(
+        "preview-svg",
+        help="Capture 1 peak snapshot per podcast_explainer scene into a fast contact sheet before full MP4 render",
+    )
+    p_story_preview_svg.add_argument("script_json", help="Path to podcast_explainer StoryTimeline JSON")
+    p_story_preview_svg.add_argument("--out", default=None, help="Output JPEG path (default: preview_svg.jpg next to script)")
+    p_story_preview_svg.add_argument("--offset", type=float, default=2.5, help="Seconds into each scene to capture (default: 2.5)")
+    p_story_preview_svg.add_argument("--tile-width", type=int, default=360, help="Tile width in pixels (default: 360)")
+    p_story_preview_svg.add_argument("--json", action="store_true", help="Output raw metadata JSON")
+    p_story_preview_svg.set_defaults(func=cmd_story_preview_svg)
+
+    p_story_transcribe = story_sub.add_parser(
+        "transcribe",
+        help="Transcribe a local video/audio slice with faster-whisper for exact animation & subtitle timing",
+    )
+    p_story_transcribe.add_argument("media", help="Path to local video or audio file (e.g. source.mp4)")
+    p_story_transcribe.add_argument("--start", type=float, default=None, help="Optional slice start in seconds")
+    p_story_transcribe.add_argument("--end", type=float, default=None, help="Optional slice end in seconds")
+    p_story_transcribe.add_argument(
+        "--model",
+        default="small",
+        help="Whisper model size: tiny, base, small (default), medium, large-v3",
+    )
+    p_story_transcribe.add_argument("--lang", default=None, help="Optional language code (e.g. id, en); auto-detect if omitted")
+    p_story_transcribe.add_argument("--device", default="cpu", help="Compute device: cpu (default) or cuda")
+    p_story_transcribe.add_argument("--compute-type", default="int8", help="Quantization type (default: int8)")
+    p_story_transcribe.add_argument("--no-words", action="store_true", help="Disable word-level timestamps")
+    p_story_transcribe.add_argument("--out", default=None, help="Output transcript JSON path")
+    p_story_transcribe.add_argument("--srt", default=None, help="Optional output SRT subtitle path")
+    p_story_transcribe.add_argument("--json", action="store_true", help="Print raw transcript JSON to stdout")
+    p_story_transcribe.set_defaults(func=cmd_story_transcribe)
 
     p_story_skeleton = story_sub.add_parser(
         "skeleton",

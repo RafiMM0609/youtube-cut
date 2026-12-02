@@ -42,6 +42,8 @@ const {
   activeWindows,
   outputMp4,
   preset,
+  snapshotTimes,
+  snapshotDir,
 } = cfg;
 
 function isInsideActive(t) {
@@ -90,7 +92,8 @@ async function main() {
     'about:blank',
   ], { stdio: 'ignore' });
 
-  const ffmpeg = spawn('ffmpeg', [
+  const isSnapshotMode = Array.isArray(snapshotTimes) && snapshotTimes.length > 0;
+  const ffmpeg = isSnapshotMode ? null : spawn('ffmpeg', [
     '-y', '-v', 'error',
     '-f', 'image2pipe',
     '-vcodec', 'mjpeg',
@@ -104,7 +107,9 @@ async function main() {
   ], { stdio: ['pipe', 'ignore', 'pipe'] });
 
   let ffErr = '';
-  ffmpeg.stderr.on('data', d => { ffErr += d.toString(); });
+  if (ffmpeg) {
+    ffmpeg.stderr.on('data', d => { ffErr += d.toString(); });
+  }
 
   let ws;
   try {
@@ -163,36 +168,53 @@ async function main() {
     await loadP;
     await sleep(80);
 
-    const totalFrames = Math.max(1, Math.round(duration * fps));
-    let lastBuf = null;
+    if (isSnapshotMode) {
+      fs.mkdirSync(snapshotDir, { recursive: true });
+      for (let i = 0; i < snapshotTimes.length; i++) {
+        const t = Number(snapshotTimes[i]);
+        await send('Runtime.evaluate', {
+          expression: `window.__setTime(${t.toFixed(4)}, ${duration.toFixed(4)})`,
+          awaitPromise: false,
+        });
+        const shot = await send('Page.captureScreenshot', {
+          format: 'jpeg',
+          quality: 92,
+        });
+        const outFile = path.join(snapshotDir, `snap_${String(i).padStart(2, '0')}.jpg`);
+        fs.writeFileSync(outFile, Buffer.from(shot.data, 'base64'));
+      }
+    } else {
+      const totalFrames = Math.max(1, Math.round(duration * fps));
+      let lastBuf = null;
 
-    for (let i = 0; i < totalFrames; i++) {
-      const t = i / fps;
-      if (lastBuf !== null && !isInsideActive(t)) {
-        if (!ffmpeg.stdin.write(lastBuf)) {
+      for (let i = 0; i < totalFrames; i++) {
+        const t = i / fps;
+        if (lastBuf !== null && !isInsideActive(t)) {
+          if (!ffmpeg.stdin.write(lastBuf)) {
+            await new Promise(r => ffmpeg.stdin.once('drain', r));
+          }
+          continue;
+        }
+        await send('Runtime.evaluate', {
+          expression: `window.__setTime(${t.toFixed(4)}, ${duration.toFixed(4)})`,
+          awaitPromise: false,
+        });
+        const shot = await send('Page.captureScreenshot', {
+          format: 'jpeg',
+          quality: 94,
+        });
+        const buf = Buffer.from(shot.data, 'base64');
+        lastBuf = buf;
+        if (!ffmpeg.stdin.write(buf)) {
           await new Promise(r => ffmpeg.stdin.once('drain', r));
         }
-        continue;
       }
-      await send('Runtime.evaluate', {
-        expression: `window.__setTime(${t.toFixed(4)}, ${duration.toFixed(4)})`,
-        awaitPromise: false,
-      });
-      const shot = await send('Page.captureScreenshot', {
-        format: 'jpeg',
-        quality: 94,
-      });
-      const buf = Buffer.from(shot.data, 'base64');
-      lastBuf = buf;
-      if (!ffmpeg.stdin.write(buf)) {
-        await new Promise(r => ffmpeg.stdin.once('drain', r));
-      }
-    }
 
-    ffmpeg.stdin.end();
-    const rc = await new Promise(resolve => ffmpeg.on('close', resolve));
-    if (rc !== 0) {
-      throw new Error(`FFmpeg failed (code ${rc}): ${ffErr}`);
+      ffmpeg.stdin.end();
+      const rc = await new Promise(resolve => ffmpeg.on('close', resolve));
+      if (rc !== 0) {
+        throw new Error(`FFmpeg failed (code ${rc}): ${ffErr}`);
+      }
     }
   } finally {
     try { if (ws) ws.close(); } catch (_) {}
@@ -273,3 +295,51 @@ def render_html_to_mp4(
         driver_path.unlink(missing_ok=True)
 
     return output_mp4
+
+
+def capture_html_snapshots(
+    html_path: Path,
+    timestamps: List[float],
+    duration: float,
+    output_dir: Path,
+    *,
+    width: int = 1080,
+    height: int = 1920,
+) -> List[Path]:
+    """Capture deterministic 1-frame JPEG snapshots at `timestamps` via Headless Chrome CDP."""
+    browser = find_headless_browser()
+    node = shutil.which("node")
+    if not browser or not node:
+        raise RuntimeError("Headless Chrome/Edge and Node.js are required for HTML5/SVG snapshots.")
+
+    out_dir = Path(output_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8", delete=False) as tf:
+        tf.write(_CDP_DRIVER_JS)
+        driver_path = Path(tf.name)
+
+    try:
+        cfg = {
+            "browserPath": browser,
+            "htmlPath": str(Path(html_path).resolve()),
+            "width": width,
+            "height": height,
+            "fps": 25,
+            "duration": duration,
+            "snapshotTimes": [float(t) for t in timestamps],
+            "snapshotDir": str(out_dir.resolve()),
+        }
+        proc = subprocess.run(
+            [node, str(driver_path), json.dumps(cfg)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError(
+                f"HTML5/SVG CDP snapshot failed (code {proc.returncode}): {proc.stderr or proc.stdout}"
+            )
+    finally:
+        driver_path.unlink(missing_ok=True)
+
+    return [out_dir / f"snap_{i:02d}.jpg" for i in range(len(timestamps))]

@@ -200,9 +200,12 @@ Selain alur clipping v1.0 (`analyze`/`clip`), repo ini mendukung arsitektur **Ze
 # Step A (Opsional jika ada URL YouTube): ekstrak sinyal lokal ke FactPack (0 token LLM eksternal)
 uv run autoclip story prepare --url "YOUTUBE_URL" --format pause_hook --out "./output/BATCH/fact_pack.json"
 
-# Step A2 (Helper inspeksi frame): buat overview cepat atau grid koordinat 5%/10% untuk tracking
+# Step A2 (Helper inspeksi frame, transkrip lokal Whisper, & preview SVG cepat sebelum render penuh)
 uv run autoclip story inspect "./output/BATCH/source.mp4" --overview --out "./output/BATCH/overview.jpg"
 uv run autoclip story inspect "./output/BATCH/source.mp4" --start 451.8 --end 455.5 --step 0.5 --grid 10 --out "./output/BATCH/grid.jpg"
+# Opsional: transkrip lokal via faster-whisper (fallback saat YouTube tanpa subtitle atau butuh word-level timing untuk podcast_explainer)
+uv run autoclip story transcribe "./output/BATCH/source.mp4" --start 926.5 --end 974.5 --model small --lang id --out "./output/BATCH/transcript.json"
+uv run autoclip story preview-svg "./output/BATCH/story_script.json" --out "./output/BATCH/preview_svg.jpg"
 
 # Step B untuk pause_hook: buat skeleton 4 beat, lalu edit story_script.json
 uv run autoclip story skeleton --format pause_hook --club "Persija Jakarta" --out "./output/BATCH/story_script.json"
@@ -267,7 +270,7 @@ Gunakan panduan ini saat menulis `tactical` (`TacticalSceneSpec`) di `story_scri
 
 - `autoclip/cli.py`: argumen CLI (`analyze`, `clip`, `story` [`prepare`, `skeleton`, `validate`, `generate`, `render`, `run`], `send`, `tebar`), orchestration, upload sesudah render.
 - `autoclip/core/config.py`, `models.py`: konfigurasi dan model job/klip/story (`AUTOCLIP_LLM_*`, `AUTOCLIP_TTS_*`).
-- `autoclip/extractors/`: yt-dlp, caption, heatmap, komentar, audio.
+- `autoclip/extractors/`: yt-dlp, caption, heatmap, komentar, audio, dan transkrip lokal `faster-whisper` (`whisper_transcriber.py`).
 - `autoclip/engine/`: scoring, pemilihan kandidat, deduplikasi.
 - `autoclip/pipeline/orchestrator.py`: analisis dan batch render klip v1.0.
 - `autoclip/pipeline/story_orchestrator.py`: orchestrator pipeline AI Football Storytelling (`story generate`, `story render`, `story run`).

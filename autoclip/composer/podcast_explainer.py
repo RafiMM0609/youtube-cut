@@ -22,7 +22,11 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from PIL import Image, ImageDraw, ImageFont
 
-from autoclip.composer.html_canvas_renderer import can_render_html_canvas, render_html_to_mp4
+from autoclip.composer.html_canvas_renderer import (
+    can_render_html_canvas,
+    capture_html_snapshots,
+    render_html_to_mp4,
+)
 from autoclip.story.models import (
     PodcastExplainerScene,
     PodcastExplainerSpec,
@@ -1132,3 +1136,91 @@ def render_podcast_explainer_story(
     )
     Path(result.manifest_path).write_text(result.model_dump_json(indent=2), encoding="utf-8")
     return result
+
+
+def render_podcast_preview_sheet(
+    timeline: StoryTimeline,
+    output_path: Path,
+    *,
+    work_dir: Optional[Path] = None,
+    sample_offset: float = 2.5,
+    tile_width: int = 360,
+    prefer_html: bool = True,
+) -> Dict[str, Any]:
+    """Render 1 peak snapshot per `podcast_explainer` scene into a single review contact sheet (~2-3s)."""
+    opening = timeline.beats[0]
+    clip = opening.video_clip
+    if clip is None or clip.podcast_explainer is None:
+        raise ValueError("preview-svg requires a podcast_explainer script with video_clip.podcast_explainer.")
+
+    spec: PodcastExplainerSpec = clip.podcast_explainer
+    if not spec.scenes:
+        raise ValueError("podcast_explainer script has no scenes to preview.")
+
+    duration = max(1.0, float(clip.end_time) - float(clip.start_time))
+    out_path = Path(output_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_dir = Path(work_dir) if work_dir is not None else out_path.parent / "_preview_svg_tmp"
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+
+    timestamps: List[float] = []
+    for sc in spec.scenes:
+        sc_dur = max(0.4, sc.end - sc.start)
+        t_pick = min(sc.end - 0.25, sc.start + min(sample_offset, sc_dur * 0.65))
+        timestamps.append(round(max(sc.start, t_pick), 2))
+
+    tile_h = int(round(tile_width * CANVAS_H / CANVAS_W))
+    tiles: List[Image.Image] = []
+    engine = "pillow"
+
+    if prefer_html and can_render_html_canvas():
+        html_file = build_podcast_explainer_html(spec, duration, tmp_dir / "preview_scenes.html")
+        snap_paths = capture_html_snapshots(
+            html_file,
+            timestamps,
+            duration,
+            tmp_dir / "snaps",
+            width=CANVAS_W,
+            height=CANVAS_H,
+        )
+        engine = "html_cdp"
+        for sp in snap_paths:
+            with Image.open(sp) as im:
+                tiles.append(im.convert("RGB").resize((tile_width, tile_h), Image.Resampling.LANCZOS))
+    else:
+        for sc, ts in zip(spec.scenes, timestamps):
+            base = make_paper_base(drift_px=int(ts * 14), theme_name=spec.theme)
+            frame = render_explainer_scene_frame(base, sc, ts, duration, theme_name=spec.theme)
+            tiles.append(frame.resize((tile_width, tile_h), Image.Resampling.LANCZOS))
+
+    n = len(tiles)
+    cols = min(4, max(1, n))
+    rows = math.ceil(n / cols)
+    gutter = 14
+    header_h = 34
+    sheet_w = cols * tile_width + (cols + 1) * gutter
+    sheet_h = rows * (tile_h + header_h) + (rows + 1) * gutter
+    sheet = Image.new("RGB", (sheet_w, sheet_h), (14, 16, 20))
+    draw = ImageDraw.Draw(sheet)
+    lbl_font = _load_font(16, bold=True)
+
+    for idx, (tile, sc, ts) in enumerate(zip(tiles, spec.scenes, timestamps)):
+        c = idx % cols
+        r = idx // cols
+        x = gutter + c * (tile_width + gutter)
+        y = gutter + r * (tile_h + header_h + gutter)
+        label = f"#{idx + 1:02d} ({ts:.1f}s) {sc.kicker[:26]}"
+        draw.text((x + 4, y + 7), label, font=lbl_font, fill=(241, 245, 249))
+        sheet.paste(tile, (x, y + header_h))
+
+    sheet.save(out_path, quality=92)
+    return {
+        "output_path": str(out_path.resolve()),
+        "scene_count": n,
+        "timestamps": timestamps,
+        "theme": spec.theme,
+        "engine": engine,
+        "cols": cols,
+        "rows": rows,
+        "tile_size": [tile_width, tile_h],
+    }
