@@ -175,16 +175,18 @@ flowchart LR
     F --> G["Tebar.app Draft / Publish"]
 ```
 
-### 6 Content Formats
+### Story presets
 
-| CLI `--format` | Schema Value (`StoryFormat`) | Visual Style & Narrative Focus |
-| :--- | :--- | :--- |
-| `breakdown` | `football_breakdown` | 2D Tactical Pitch animation & freeze-frame spotlight callouts. |
-| `context` | `context_behind_clip` | Licensed interview/press-conference clip + top context banner + original narration. |
-| `pause_hook` | `pause_hook` | Opens on the action, freezes for a short spoken question, then resumes the same clip. |
-| `comparison` | `football_comparison` | Animated head-to-head player/club metric bars. |
-| `untold` | `untold_story` | Editorial journalism cards & Ken Burns parallax storytelling. |
-| `what_if` | `football_what_if` | Liga Indonesia promotion/relegation standings simulation & hypothetical narrative. |
+| CLI `--format` | Style |
+| --- | --- |
+| `pause_hook` | Freeze the action for a spoken question, resume footage, and overlay stacked editorial cards. |
+| `focus_track` | Reframe a match highlight for vertical video with moving zoom, optional player markers, and original match audio. |
+
+`pause_hook` uses Ardi by default. For a local `focus_track` highlight, create a `story skeleton --format focus_track` and edit the `video_clip` source range before rendering. For YouTube, `story generate --format focus_track --url "YOUTUBE_URL"` selects a candidate range for review. Existing `jj_mix` scripts open as `focus_track`.
+
+`focus_track` estimates framing from the pitch, visible players, and possible ball positions. The camera widens when subjects spread out or detection is uncertain. Set `video_clip.framing` to use a reviewed camera path with zoom levels from 1 to 3.15. Review that the ball and relevant players stay visible through the action.
+
+To mark a verified player before an action, set `video_clip.player_focus` to a short cue such as `{"name":"Ayase Ueda","start":1.45,"end":2.05,"x":0.275,"y":0.55,"end_x":0.286,"end_y":0.577}`. Times are in seconds from the start of the clip. Coordinates are normalized to the source frame. Omit both end coordinates for a stationary player.
 
 ### Hybrid Token Efficiency
 
@@ -199,14 +201,14 @@ AutoClip shares a cream, yellow, coral and ink palette across story graphics, cl
 
 ### Zero-API-Key Agent Mode (Recommended)
 
-When running AutoClip Studio from an AI coding agent (Antigravity, T3 Code, Cursor, Claude Code), **no external `GEMINI_API_KEY` or `OPENAI_API_KEY` is required**—the host AI agent acts directly as the Journalist & Story Director, paired with free Indonesian neural voice-overs (`edge-tts`: `id-ID-ArdiNeural` / `id-ID-GadisNeural`), procedural FFmpeg SFX, and 1080×1920 programmatic templates:
+When running AutoClip Studio from an AI coding agent (Antigravity, T3 Code, Cursor, Claude Code), **no external `GEMINI_API_KEY` or `OPENAI_API_KEY` is required**—the host AI agent acts directly as the Journalist & Story Director, paired with free Indonesian neural voice-overs (`edge-tts`: `id-ID-ArdiNeural`), procedural FFmpeg SFX, and 1080×1920 programmatic templates:
 
 ```bash
 # 1. (Optional) Extract local YouTube signals into a compact FactPack (0 LLM tokens)
-uv run autoclip story prepare --url "https://www.youtube.com/watch?v=VIDEO_ID" --format context --out "./output/batch_story/fact_pack.json"
+uv run autoclip story prepare --url "https://www.youtube.com/watch?v=VIDEO_ID" --format pause_hook --out "./output/batch_story/fact_pack.json"
 
 # 2. Generate a 0-token 4-beat StoryTimeline skeleton, then customize narration & visual specs
-uv run autoclip story skeleton --format breakdown --club "Persija Jakarta" --out "./output/batch_story/story_script.json"
+uv run autoclip story skeleton --format pause_hook --club "Persija Jakarta" --out "./output/batch_story/story_script.json"
 
 # 3. Validate & auto-normalize timings, IDs, SFX, zoom cues, and layout limits
 uv run autoclip story validate "./output/batch_story/story_script.json" --source-video "./source.mp4" --fix
@@ -219,16 +221,16 @@ uv run autoclip story render "./output/batch_story/story_script.json" --source-v
 
 ```bash
 # 1. Generate a 4-beat StoryTimeline JSON (script + visual specs + token report)
-uv run autoclip story generate --topic "Gol telat Persija vs Persib di menit 89" --format breakdown --club "Persija Jakarta"
+uv run autoclip story generate --topic "Gol telat Persija vs Persib di menit 89" --format pause_hook --club "Persija Jakarta"
 
 # 2. Render an existing reviewed _script.json locally with TTS voice-over
 uv run autoclip story render ./output/story_xxx_script.json --source-video "./source.mp4" --tts auto
 
 # 3. End-to-end story run (generate + TTS + 1080x1920 templates + FFmpeg compose)
-uv run autoclip story run --topic "Reaksi pelatih PSM usai laga tandang" --format context --url "https://www.youtube.com/watch?v=VIDEO_ID" --club "PSM Makassar" --out "./output/batch_story"
+uv run autoclip story run --topic "Reaksi pelatih PSM usai laga tandang" --format pause_hook --url "https://www.youtube.com/watch?v=VIDEO_ID" --club "PSM Makassar" --out "./output/batch_story"
 
 # 4. End-to-end story run with TikTok draft upload via Tebar.app
-uv run autoclip story run --topic "Klasemen Liga 1 jika poin tandang digandakan" --format what_if --club "PSM Makassar" --source-video "./source.mp4" --out "./output/batch_story" --tebar --tebar-target "ACCOUNT_ID_TIKTOK" --tebar-draft
+uv run autoclip story run --format focus_track --url "https://www.youtube.com/watch?v=VIDEO_ID" --out "./output/batch_story" --tebar --tebar-target "ACCOUNT_ID_TIKTOK" --tebar-draft
 ```
 
 ### Environment Configuration Variables

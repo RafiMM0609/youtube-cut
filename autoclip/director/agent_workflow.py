@@ -53,7 +53,7 @@ class AgentStoryHelper:
     def prepare_fact_pack(
         cls,
         topic: str,
-        story_format: StoryFormat | str = "breakdown",
+        story_format: StoryFormat | str = "pause_hook",
         video_url: Optional[str] = None,
         club_focus: Optional[str] = None,
         extra_notes: Optional[str] = None,
@@ -76,9 +76,11 @@ class AgentStoryHelper:
                 preferred_lang=sub_lang,
                 extract_audio=enable_audio_analysis,
             )
+            focus_track = fmt == StoryFormat.FOCUS_TRACK
             candidates = scorer.detect_highlights(
                 metadata=metadata,
-                target_count=4,
+                target_count=1 if focus_track else 4,
+                **({"min_duration": 5.0, "max_duration": 10.0} if focus_track else {}),
             )
 
         resolved_topic = topic.strip() if topic and topic.strip() else ""
@@ -103,13 +105,13 @@ class AgentStoryHelper:
     @classmethod
     def build_skeleton(
         cls,
-        story_format: StoryFormat | str = "breakdown",
+        story_format: StoryFormat | str = "pause_hook",
         topic: str = "Topik Cerita Sepak Bola",
         club_focus: Optional[str] = None,
         source_url: Optional[str] = None,
         target_duration: float = 35.0,
     ) -> StoryTimeline:
-        """Build a clean, valid 4-beat StoryTimeline JSON skeleton at 0 tokens."""
+        """Build a StoryTimeline JSON skeleton without LLM calls."""
         fmt = cls.resolve_format(story_format)
         fact_pack = ContextPackager.build_fact_pack(
             topic=topic,
@@ -152,7 +154,7 @@ class AgentStoryHelper:
 
         fmt_val = raw.get("format")
         if isinstance(fmt_val, str):
-            raw["format"] = cls.resolve_format(fmt_val).value
+            raw["format"] = "jj_mix" if fmt_val.strip().lower() == "jj_mix" else cls.resolve_format(fmt_val).value
 
         # 2. Relaxed per-beat normalization before Pydantic validation
         raw_beats = raw.get("beats")
@@ -203,6 +205,8 @@ class AgentStoryHelper:
         for idx, beat in enumerate(timeline.beats):
             director._ensure_visual_spec(beat, fact_pack, club, idx)
 
+            if timeline.format in (StoryFormat.FOCUS_TRACK, StoryFormat.PODCAST_EXPLAINER) and beat.video_clip is not None:
+                beat.target_duration = beat.video_clip.end_time - beat.video_clip.start_time
             beat.start_time = round(current_t, 2)
             current_t += beat.target_duration
             beat.end_time = round(current_t, 2)
@@ -242,16 +246,41 @@ class AgentStoryHelper:
             savings_percentage=100.0,
         )
 
-        # Beat count & VO duration warnings
-        if len(timeline.beats) < 3 or len(timeline.beats) > 6:
-            warnings.append(
-                f"Beat count ({len(timeline.beats)}) is outside the recommended 3-6 beats range."
-            )
+        # Podcast explainer pacing warnings (4-7s per animation scene + 3-4s full speaker breather)
+        if timeline.format == StoryFormat.PODCAST_EXPLAINER and timeline.beats:
+            clip = timeline.beats[0].video_clip
+            if clip is not None and clip.podcast_explainer is not None:
+                scenes = sorted(clip.podcast_explainer.scenes, key=lambda s: s.start)
+                for idx, sc in enumerate(scenes):
+                    sc_dur = sc.end - sc.start
+                    if sc_dur > 8.5:
+                        warnings.append(
+                            f"podcast_explainer scene '{sc.kicker}' lasts {sc_dur:.1f}s (>8.5s); "
+                            "aim for 4-7s per animation scene and split long explanations with a 3-4s Full Speaker breather."
+                        )
+                    if idx > 0:
+                        gap = sc.start - scenes[idx - 1].end
+                        if gap < 2.0:
+                            warnings.append(
+                                f"Gap before podcast_explainer scene '{sc.kicker}' is {gap:.1f}s (<2.0s); "
+                                "leave 3-4s of Full Speaker between animation cutaways for natural pacing."
+                            )
 
-        est_vo_total = sum(cls.estimate_vo_seconds(b.narration) for b in timeline.beats)
-        if est_vo_total < 15.0 or est_vo_total > 55.0:
-            warnings.append(
-                f"Estimated total VO duration ({est_vo_total:.1f}s) is outside the recommended 15s-55s range."
-            )
+        # Beat count & VO duration warnings
+        if timeline.format not in (
+            StoryFormat.FOCUS_TRACK,
+            StoryFormat.TUNNEL_VISION,
+            StoryFormat.PODCAST_EXPLAINER,
+        ):
+            if len(timeline.beats) < 3 or len(timeline.beats) > 6:
+                warnings.append(
+                    f"Beat count ({len(timeline.beats)}) is outside the recommended 3-6 beats range."
+                )
+
+            est_vo_total = sum(cls.estimate_vo_seconds(b.narration) for b in timeline.beats)
+            if est_vo_total < 15.0 or est_vo_total > 55.0:
+                warnings.append(
+                    f"Estimated total VO duration ({est_vo_total:.1f}s) is outside the recommended 15s-55s range."
+                )
 
         return timeline, warnings

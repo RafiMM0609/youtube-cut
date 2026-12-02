@@ -18,6 +18,12 @@ from autoclip.story.models import (
     LeagueTableSpec,
     PitchZone,
     PlayerMarker,
+    PodcastBulletItem,
+    PodcastChartBar,
+    PodcastExplainerScene,
+    PodcastExplainerSpec,
+    PodcastStepItem,
+    PodcastSubtitleCue,
     SceneBeat,
     SfxCue,
     StatComparisonSpec,
@@ -28,6 +34,8 @@ from autoclip.story.models import (
     TacticalSceneSpec,
     TokenUsageCall,
     TokenUsageReport,
+    TunnelVisionPoint,
+    TunnelVisionSpec,
     VideoClipSpec,
     VisualKind,
 )
@@ -80,6 +88,13 @@ class StoryDirector:
         """Generate a validated StoryTimeline from a pre-filtered FactPack."""
         target_dur = target_duration if target_duration is not None else get_settings().story_target_duration
         calls: List[TokenUsageCall] = []
+
+        if fact_pack.format == StoryFormat.FOCUS_TRACK:
+            return self._generate_focus_track(fact_pack)
+        if fact_pack.format == StoryFormat.TUNNEL_VISION:
+            return self._generate_tunnel_vision(fact_pack)
+        if fact_pack.format == StoryFormat.PODCAST_EXPLAINER:
+            return self._generate_podcast_explainer(fact_pack)
 
         if self.provider == "rule_based":
             timeline = self._generate_rule_based(fact_pack, target_dur)
@@ -136,6 +151,220 @@ class StoryDirector:
             logger.warning("LLM director failed (%s); falling back to rule_based", exc)
             timeline = self._generate_rule_based(fact_pack, target_dur)
             return self._normalize_timeline(timeline, fact_pack, calls)
+
+    @staticmethod
+    def _generate_focus_track(fact_pack: FactPack) -> StoryTimeline:
+        """Use the scored source ranges in match order, or provide an editable placeholder."""
+        ranges = sorted(
+            (float(item["start_time"]), float(item["end_time"]))
+            for item in fact_pack.candidate_clips
+        ) or [(0.0, 8.0)]
+        beats = []
+        cursor = 0.0
+        for idx, (start, end) in enumerate(ranges, 1):
+            duration = end - start
+            beats.append(SceneBeat(
+                beat_id=f"moment_{idx:02d}",
+                role=BeatRole.HOOK if idx == 1 else BeatRole.CONTEXT,
+                visual_kind=VisualKind.VIDEO_CLIP,
+                on_screen_text="",
+                target_duration=duration,
+                start_time=round(cursor, 2),
+                end_time=round(cursor + duration, 2),
+                video_clip=VideoClipSpec(start_time=start, end_time=end, original_audio_volume=1.0),
+            ))
+            cursor += duration
+        return StoryTimeline(
+            story_id=f"story_{uuid.uuid4().hex[:8]}",
+            title=fact_pack.topic,
+            format=StoryFormat.FOCUS_TRACK,
+            source_url=fact_pack.source_url,
+            club_focus=fact_pack.club_focus,
+            language=fact_pack.language,
+            hook_line="",
+            engagement_question="",
+            social_caption=fact_pack.topic,
+            hashtags=["SepakBola", "Highlights"],
+            beats=beats,
+            total_duration=round(cursor, 2),
+        )
+
+    @staticmethod
+    def _generate_tunnel_vision(fact_pack: FactPack) -> StoryTimeline:
+        """Build a 2-beat Tunnel Vision skeleton with moving spotlight + Broadcast Kinetic Strip."""
+        if fact_pack.candidate_clips:
+            first = fact_pack.candidate_clips[0]
+            start = float(first["start_time"])
+            end = max(start + 12.0, float(first["end_time"]))
+        else:
+            start, end = 0.0, 15.0
+        pause_at = 3.2
+        clip_dur = round(end - start, 2)
+        club = fact_pack.club_focus or "Klub"
+
+        beats = [
+            SceneBeat(
+                beat_id="beat_1_hook",
+                role=BeatRole.HOOK,
+                visual_kind=VisualKind.VIDEO_CLIP,
+                narration="Pandanganmu cuma segini. Berani tembak langsung, atau cari umpan?",
+                on_screen_text="Tembak atau umpan?",
+                target_duration=clip_dur,
+                start_time=0.0,
+                end_time=clip_dur,
+                zoom_effect="none",
+                sfx=SfxCue.NONE,
+                video_clip=VideoClipSpec(
+                    start_time=start,
+                    end_time=end,
+                    keep_original_audio=True,
+                    original_audio_volume=1.0,
+                    pause_at=pause_at,
+                    tunnel_vision=TunnelVisionSpec(
+                        track_kicker=f"TUNNEL VISION • SUDUT PANDANG {club.upper()}",
+                        freeze_kicker="PANDANGAN TERBATAS",
+                        freeze_line1="CUMA LIHAT BOLA,",
+                        freeze_highlight="TEMBAK ATAU UMPAN?",
+                        freeze_subline="Pilih sebelum layar dibuka!",
+                        reveal_kicker="FULL REVEAL",
+                        reveal_line1="TANPA RAGU,",
+                        reveal_highlight="LANGSUNG TEMBAK!",
+                        reveal_subline="Kamu berani ambil risiko ini?",
+                        reveal_vo_delay=4.5,
+                        points=[
+                            TunnelVisionPoint(time=0.0, x=0.5, y=0.5),
+                            TunnelVisionPoint(time=pause_at, x=0.5, y=0.5),
+                        ],
+                    ),
+                ),
+            ),
+            SceneBeat(
+                beat_id="beat_2_engagement",
+                role=BeatRole.ENGAGEMENT,
+                visual_kind=VisualKind.EDITORIAL_CARD,
+                narration="Keputusan cepat di kotak penalti! Kalau jadi kamu, berani ambil risiko ini?",
+                on_screen_text="Kamu berani tembak?",
+                target_duration=4.5,
+                start_time=clip_dur,
+                end_time=round(clip_dur + 4.5, 2),
+                zoom_effect="none",
+                sfx=SfxCue.NONE,
+                editorial_card=EditorialCardSpec(
+                    kicker="FULL REVEAL",
+                    headline="Kamu berani ambil risiko ini?",
+                ),
+            ),
+        ]
+        return StoryTimeline(
+            story_id=f"story_{uuid.uuid4().hex[:8]}",
+            title=fact_pack.topic,
+            format=StoryFormat.TUNNEL_VISION,
+            source_url=fact_pack.source_url,
+            club_focus=fact_pack.club_focus,
+            language=fact_pack.language,
+            hook_line="Pandanganmu cuma segini. Tembak atau umpan?",
+            engagement_question="Kalau jadi kamu, berani ambil risiko ini?",
+            social_caption=f"{fact_pack.topic} #SepakBola #TunnelVision",
+            hashtags=["SepakBola", "TunnelVision"],
+            beats=beats,
+            total_duration=round(clip_dur + 4.5, 2),
+        )
+
+    @staticmethod
+    def _generate_podcast_explainer(fact_pack: FactPack) -> StoryTimeline:
+        """Build a 1-beat Podcast Explainer skeleton (Editorial Paper dynamic split + original audio)."""
+        if fact_pack.candidate_clips:
+            first = fact_pack.candidate_clips[0]
+            start = float(first["start_time"])
+            end = max(start + 35.0, float(first["end_time"]))
+        else:
+            start, end = 0.0, 40.0
+        clip_dur = round(end - start, 2)
+
+        beats = [
+            SceneBeat(
+                beat_id="beat_1_hook",
+                role=BeatRole.HOOK,
+                visual_kind=VisualKind.VIDEO_CLIP,
+                narration="",
+                on_screen_text=fact_pack.topic[:50],
+                target_duration=clip_dur,
+                start_time=0.0,
+                end_time=clip_dur,
+                zoom_effect="none",
+                sfx=SfxCue.NONE,
+                video_clip=VideoClipSpec(
+                    start_time=start,
+                    end_time=end,
+                    keep_original_audio=True,
+                    original_audio_volume=1.0,
+                    podcast_explainer=PodcastExplainerSpec(
+                        theme="swiss_minimal",
+                        hook_kicker="EXPLAINER PODCAST",
+                        hook_lines=[fact_pack.topic[:28], "Simak Mekanismenya"],
+                        hook_end=6.0,
+                        scenes=[
+                            PodcastExplainerScene(
+                                start=6.0,
+                                end=12.5,
+                                kind="process_flow",
+                                kicker="01 / ALUR PROSES",
+                                title_lines=["Bagaimana Prosesnya", "Terjadi?"],
+                                steps=[
+                                    PodcastStepItem(appear_at=0.1, title="TAHAP AWAL", description="Pemicu utama yang dibahas pembicara."),
+                                    PodcastStepItem(appear_at=1.8, title="PROSES INTI", description="Mekanisme utama yang terjadi.", highlight=True),
+                                    PodcastStepItem(appear_at=3.6, title="HASIL AKHIR", description="Dampak yang terlihat secara langsung."),
+                                ],
+                            ),
+                            PodcastExplainerScene(
+                                start=16.0,
+                                end=22.5,
+                                kind="animated_chart",
+                                kicker="02 / PERBANDINGAN",
+                                title_lines=["Perbandingan Data", "Utama"],
+                                curve_label="TREN YANG DIBAHAS",
+                                curve_tag="NAIK",
+                                bars_label="RINGKASAN PERBANDINGAN",
+                                bars=[
+                                    PodcastChartBar(label="FAKTOR A", caption="DAMPAK PERTAMA", appear_at=1.2, color="teal"),
+                                    PodcastChartBar(label="FAKTOR B", caption="DAMPAK UTAMA", appear_at=2.6, color="vermilion"),
+                                ],
+                            ),
+                            PodcastExplainerScene(
+                                start=26.0,
+                                end=min(clip_dur, 32.5),
+                                kind="takeaway_card",
+                                kicker="03 / KESIMPULAN",
+                                title_lines=["Inti Penting", "Dari Pembahasan"],
+                                hero_kicker="KESIMPULAN UTAMA:",
+                                hero_lines=["POIN KUNCI", "YANG PERLU DIINGAT"],
+                                bullets=[
+                                    PodcastBulletItem(appear_at=0.5, kind="x", title="BUKAN MITOS BIASA", description="Luruskan anggapan keliru."),
+                                    PodcastBulletItem(appear_at=1.6, kind="check", title="LANGKAH PRAKTIS", description="Terapkan saran utama dari pembicara."),
+                                ],
+                            ),
+                        ],
+                        subtitles=[
+                            PodcastSubtitleCue(start=0.0, end=5.5, text="Isi subtitle sinkron ucapan pembicara."),
+                        ],
+                    ),
+                ),
+            ),
+        ]
+        return StoryTimeline(
+            story_id=f"story_{uuid.uuid4().hex[:8]}",
+            title=fact_pack.topic,
+            format=StoryFormat.PODCAST_EXPLAINER,
+            source_url=fact_pack.source_url,
+            club_focus=fact_pack.club_focus,
+            language=fact_pack.language,
+            hook_line=fact_pack.topic,
+            engagement_question="Menurutmu penjelasan ini masuk akal? Tulis di komentar!",
+            social_caption=f"{fact_pack.topic} #Podcast #Edukasi",
+            hashtags=["Podcast", "Edukasi"],
+            beats=beats,
+            total_duration=clip_dur,
+        )
 
     def _normalize_timeline(
         self,

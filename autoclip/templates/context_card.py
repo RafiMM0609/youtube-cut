@@ -40,34 +40,182 @@ from autoclip.templates.palette import (
 
 
 class EditorialCardRenderer:
-    """Renders 1080x1920 editorial cards and transparent top-banner overlays."""
+    """Renders 1080x1920 editorial cards and Style A Broadcast Kinetic Strip overlays."""
+
+    @staticmethod
+    def _draw_skewed_strip(
+        base: Image.Image,
+        text: str,
+        center_x: int,
+        y: int,
+        font,
+        bg_rgb: tuple[int, int, int],
+        text_rgb: tuple[int, int, int],
+        pad_x: int = 28,
+        pad_y: int = 12,
+        skew: int = 16,
+        bg_alpha: int = 250,
+    ) -> int:
+        """Draw a Style A Broadcast Kinetic Strip skewed highlight block and return bottom y."""
+        dummy = ImageDraw.Draw(base)
+        bbox = dummy.textbbox((0, 0), text, font=font)
+        tw = bbox[2] - bbox[0]
+        th = bbox[3] - bbox[1]
+        box_w = min(base.width - skew * 2 - 24, tw + pad_x * 2)
+        box_h = th + pad_y * 2
+
+        layer = Image.new("RGBA", base.size, (0, 0, 0, 0))
+        ld = ImageDraw.Draw(layer)
+        x0 = center_x - box_w // 2
+        y0 = y
+        poly = [
+            (x0 + skew, y0),
+            (x0 + box_w + skew, y0),
+            (x0 + box_w - skew, y0 + box_h),
+            (x0 - skew, y0 + box_h),
+        ]
+        shadow_poly = [(px + 5, py + 7) for px, py in poly]
+        ld.polygon(shadow_poly, fill=(0, 0, 0, 145))
+        ld.polygon(poly, fill=(bg_rgb[0], bg_rgb[1], bg_rgb[2], bg_alpha))
+        ld.text((center_x - tw // 2, y0 + pad_y - bbox[1]), text, font=font, fill=(*text_rgb, 255))
+        base.alpha_composite(layer)
+        return y0 + box_h
+
+    @staticmethod
+    def _draw_outlined_text(
+        draw: ImageDraw.ImageDraw,
+        text: str,
+        center_x: int,
+        y: int,
+        font,
+        text_rgb: tuple[int, int, int],
+        stroke_width: int = 5,
+        stroke_rgba: tuple[int, int, int, int] = (8, 12, 20, 245),
+        shadow_offset: tuple[int, int] = (3, 5),
+        shadow_rgba: tuple[int, int, int, int] = (0, 0, 0, 200),
+    ) -> int:
+        """Draw crisp centered text directly on transparent canvas with shadow and outline."""
+        bbox = draw.textbbox((0, 0), text, font=font, stroke_width=stroke_width)
+        tw = bbox[2] - bbox[0]
+        th = bbox[3] - bbox[1]
+        tx = center_x - tw // 2 - bbox[0]
+        ty = y - bbox[1]
+        sx, sy = shadow_offset
+        if sx or sy:
+            draw.text(
+                (tx + sx, ty + sy),
+                text,
+                font=font,
+                fill=shadow_rgba,
+                stroke_width=stroke_width,
+                stroke_fill=shadow_rgba,
+            )
+        draw.text(
+            (tx, ty),
+            text,
+            font=font,
+            fill=(*text_rgb, 255),
+            stroke_width=stroke_width,
+            stroke_fill=stroke_rgba,
+        )
+        return y + th
+
+    @staticmethod
+    def _draw_kicker_eyebrow(
+        draw: ImageDraw.ImageDraw,
+        kicker: str,
+        center_x: int,
+        y: int,
+        accent_rgb: tuple[int, int, int],
+        font_size: int = 24,
+    ) -> int:
+        """Draw a glowing accent dot + uppercase broadcast kicker with dark outline."""
+        k_font = get_font(font_size, bold=True)
+        txt = kicker.upper()
+        kb = draw.textbbox((0, 0), txt, font=k_font, stroke_width=3)
+        kw = kb[2] - kb[0]
+        kh = kb[3] - kb[1]
+        dot_r = 7
+        total_w = dot_r * 2 + 12 + kw
+        kx = center_x - total_w // 2
+        ty = y - kb[1]
+        dot_y = y + (kh - dot_r * 2) // 2
+        draw.ellipse([kx + 2, dot_y + 3, kx + dot_r * 2 + 2, dot_y + dot_r * 2 + 3], fill=(0, 0, 0, 200))
+        draw.ellipse([kx, dot_y, kx + dot_r * 2, dot_y + dot_r * 2], fill=(*accent_rgb, 255))
+        draw.text(
+            (kx + dot_r * 2 + 12 + 2, ty + 3),
+            txt,
+            font=k_font,
+            fill=(0, 0, 0, 200),
+            stroke_width=3,
+            stroke_fill=(0, 0, 0, 200),
+        )
+        draw.text(
+            (kx + dot_r * 2 + 12, ty),
+            txt,
+            font=k_font,
+            fill=(*accent_rgb, 255),
+            stroke_width=3,
+            stroke_fill=(8, 12, 20, 235),
+        )
+        return y + kh
 
     @staticmethod
     def render_footage_card(spec: EditorialCardSpec, output_path: Path) -> Path:
-        """Create a compact translucent card for the area above match footage."""
+        """Create a Style A Broadcast Kinetic Strip overlay with transparent setup line."""
         width, height = SAFE_WIDTH - 8, 195
-        img = Image.new("RGBA", (width, height))
+        img = Image.new("RGBA", (width, height), (0, 0, 0, 0))
         draw = ImageDraw.Draw(img)
-        draw.rounded_rectangle(
-            (0, 0, width - 1, height - 1), radius=22, fill=hex_to_rgba(STORY_PAPER, 235),
+
+        accent_rgb = hex_to_rgb(spec.accent_color) if spec.accent_color else (250, 204, 21)
+        luminance = 0.299 * accent_rgb[0] + 0.587 * accent_rgb[1] + 0.114 * accent_rgb[2]
+        if luminance >= 145:
+            strip_bg = (250, 204, 21)
+            strip_fg = (11, 16, 32)
+            eyebrow_rgb = (250, 204, 21)
+        else:
+            strip_bg = accent_rgb
+            strip_fg = (255, 255, 255)
+            eyebrow_rgb = (248, 250, 252)
+
+        y_cur = EditorialCardRenderer._draw_kicker_eyebrow(
+            draw, spec.kicker, width // 2, 12, eyebrow_rgb, font_size=24,
         )
-        draw.rounded_rectangle((17, 22, 25, 171), radius=4, fill=STORY_CORAL)
-        draw_pill(
-            draw, (43, 18), spec.kicker.upper(), get_font(21), fill=STORY_YELLOW,
-            text_color=STORY_INK, padding_x=14, padding_y=5, radius=10,
-        )
-        headline_font = get_font(42)
-        lines = wrap_text(draw, spec.headline, headline_font, width - 85)[:2]
-        for idx, line in enumerate(lines):
-            draw.text((43, 56 + idx * 43), line, font=headline_font, fill=STORY_INK)
-        body_font = get_font(28, bold=False)
-        body_top = 61 + 43 * len(lines)
-        body = " ".join(filter(None, (spec.body, spec.quote_author)))
-        for idx, line in enumerate(wrap_text(draw, body, body_font, width - 85)):
-            y = body_top + idx * 32
-            if y + 30 > height:
-                break
-            draw.text((43, y), line, font=body_font, fill=STORY_INK)
+        headline_font = get_font(42, bold=True)
+        hl_lines = wrap_text(draw, spec.headline.upper(), headline_font, width - 110)[:2]
+        if len(hl_lines) == 1:
+            y_cur = EditorialCardRenderer._draw_skewed_strip(
+                img, hl_lines[0], width // 2, y_cur + 14, headline_font, strip_bg, strip_fg,
+                pad_x=26, pad_y=12, skew=15,
+            )
+        elif len(hl_lines) >= 2:
+            small_hl = get_font(34, bold=True)
+            hl_lines = wrap_text(draw, spec.headline.upper(), small_hl, width - 80)[:2]
+            if len(hl_lines) == 1:
+                y_cur = EditorialCardRenderer._draw_skewed_strip(
+                    img, hl_lines[0], width // 2, y_cur + 14, small_hl, strip_bg, strip_fg,
+                    pad_x=24, pad_y=10, skew=14,
+                )
+            elif len(hl_lines) >= 2:
+                y_cur = EditorialCardRenderer._draw_outlined_text(
+                    draw, hl_lines[0], width // 2, y_cur + 12, small_hl, (255, 255, 255),
+                    stroke_width=5,
+                )
+                y_cur = EditorialCardRenderer._draw_skewed_strip(
+                    img, hl_lines[1], width // 2, y_cur + 8, small_hl, strip_bg, strip_fg,
+                    pad_x=22, pad_y=8, skew=12,
+                )
+
+        body = " ".join(filter(None, (spec.body, spec.quote_author))).strip()
+        if body and y_cur + 30 <= height:
+            body_font = get_font(28, bold=True)
+            b_lines = wrap_text(draw, body, body_font, width - 56)[:1]
+            if b_lines:
+                EditorialCardRenderer._draw_outlined_text(
+                    draw, b_lines[0], width // 2, y_cur + 10, body_font, (241, 245, 249),
+                    stroke_width=3, shadow_offset=(2, 3),
+                )
+
         img.save(output_path)
         return output_path
 
@@ -516,60 +664,35 @@ class EditorialCardRenderer:
         accent_color: str = STORY_CORAL,
         output_path: Optional[Path] = None,
     ) -> Path:
-        """Render a 1080x1920 RGBA PNG transparent everywhere except a top banner in y=110..330."""
+        """Render a 1080x1920 Style A Broadcast Kinetic Strip overlay with transparent setup line."""
         img = Image.new("RGBA", (CANVAS_WIDTH, CANVAS_HEIGHT), (0, 0, 0, 0))
         draw = ImageDraw.Draw(img)
 
-        accent_rgba = hex_to_rgba(accent_color, 255)
-        banner_fill = hex_to_rgba(STORY_PAPER, 250)
-        border_rgba = hex_to_rgba(BORDER_SUBTLE, 240)
+        yellow_rgb = (250, 204, 21)
+        dark_rgb = (11, 16, 32)
+        y_cursor = HEADER_Y_MIN + 12
 
-        hl_font = get_font(36, bold=True)
-        hl_lines = wrap_text(draw, headline, hl_font, SAFE_WIDTH - 56)[:3]
-
-        top_y = HEADER_Y_MIN
-        kicker_h = 44 if kicker else 0
-        text_h = len(hl_lines) * 44
-        banner_h = min(HEADER_Y_MAX - HEADER_Y_MIN, 24 + kicker_h + text_h + 20)
-
-        draw.rounded_rectangle(
-            [SAFE_X_MIN, top_y, SAFE_X_MAX, top_y + banner_h],
-            radius=20,
-            fill=banner_fill,
-            outline=border_rgba,
-            width=2,
-        )
-        # Left accent strip
-        draw.rounded_rectangle(
-            [SAFE_X_MIN + 14, top_y + 18, SAFE_X_MIN + 22, top_y + banner_h - 18],
-            radius=4,
-            fill=accent_rgba,
-        )
-
-        y_cursor = top_y + 18
         if kicker:
-            k_font = get_font(20, bold=True)
-            draw_pill(
-                draw,
-                (SAFE_X_MIN + 38, y_cursor),
-                kicker.upper(),
-                k_font,
-                fill=hex_to_rgba(STORY_YELLOW),
-                text_color=hex_to_rgba(STORY_INK),
-                padding_x=14,
-                padding_y=5,
-                radius=10,
-            )
-            y_cursor += 44
+            y_cursor = cls._draw_kicker_eyebrow(
+                draw, kicker, CANVAS_WIDTH // 2, y_cursor, yellow_rgb, font_size=26,
+            ) + 16
 
-        for line in hl_lines:
-            draw.text(
-                (SAFE_X_MIN + 38, y_cursor),
-                line,
-                font=hl_font,
-                fill=hex_to_rgba(TEXT_PRIMARY, 255),
+        hl_font = get_font(46, bold=True)
+        hl_lines = wrap_text(draw, headline.upper(), hl_font, SAFE_WIDTH - 80)[:2]
+        if len(hl_lines) == 1:
+            cls._draw_skewed_strip(
+                img, hl_lines[0], CANVAS_WIDTH // 2, y_cursor, hl_font, yellow_rgb, dark_rgb,
+                pad_x=30, pad_y=14, skew=16,
             )
-            y_cursor += 44
+        elif len(hl_lines) >= 2:
+            y_cursor = cls._draw_outlined_text(
+                draw, hl_lines[0], CANVAS_WIDTH // 2, y_cursor, hl_font, (255, 255, 255),
+                stroke_width=6,
+            ) + 12
+            cls._draw_skewed_strip(
+                img, hl_lines[1], CANVAS_WIDTH // 2, y_cursor, hl_font, yellow_rgb, dark_rgb,
+                pad_x=30, pad_y=12, skew=16,
+            )
 
         out = Path(output_path) if output_path is not None else Path("top_banner_overlay.png")
         out.parent.mkdir(parents=True, exist_ok=True)

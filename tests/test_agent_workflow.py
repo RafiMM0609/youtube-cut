@@ -53,6 +53,21 @@ class TestAgentStoryHelper:
             assert len(clip_beats) == 1
             assert clip_beats[0].video_clip is not None
 
+    def test_legacy_jj_mix_script_migrates_to_focus_track(self):
+        payload = AgentStoryHelper.build_skeleton("focus_track").model_dump(mode="json")
+        payload["format"] = "jj_mix"
+        payload["beats"][0]["video_clip"].update(
+            start_time=2.0, end_time=7.0, original_audio_volume=0.12,
+        )
+        assert StoryTimeline.model_validate_json(json.dumps(payload)).format == StoryFormat.FOCUS_TRACK
+
+        timeline, warnings = AgentStoryHelper.validate_and_normalize(payload, has_local_source_video=True)
+
+        assert timeline.format == StoryFormat.FOCUS_TRACK
+        assert timeline.total_duration == 5.0
+        assert timeline.beats[0].video_clip.original_audio_volume == 1.0
+        assert warnings == []
+
     def test_prepare_fact_pack_with_mocked_extractor(self):
         mock_extractor = MagicMock()
         mock_extractor.extract.return_value = VideoMetadata(
@@ -223,7 +238,7 @@ class TestAgentStoryCLI:
                 "story",
                 "skeleton",
                 "--format",
-                "breakdown",
+                "pause_hook",
                 "--url",
                 "https://www.youtube.com/watch?v=example",
                 "--topic",
@@ -238,12 +253,12 @@ class TestAgentStoryCLI:
         cli.main()
         captured_skel = capsys.readouterr()
         skel_data = json.loads(captured_skel.out)
-        assert skel_data["format"] == "football_breakdown"
+        assert skel_data["format"] == "pause_hook"
         assert skeleton_path.is_file()
 
         # 2. Mutate skeleton like an AI agent (omit story_id & sfx, use short alias)
         skel_data.pop("story_id", None)
-        skel_data["format"] = "breakdown"
+        skel_data["format"] = "pause_hook"
         skel_data["beats"][0].pop("sfx", None)
         skel_data["beats"][0]["narration"] = "Lihat pergeseran blok tengah Persija dalam lima detik ini."
         skeleton_path.write_text(json.dumps(skel_data, indent=2), encoding="utf-8")
@@ -272,4 +287,4 @@ class TestAgentStoryCLI:
         # Verify file on disk was updated by --fix
         reloaded = json.loads(skeleton_path.read_text(encoding="utf-8"))
         assert reloaded["story_id"] == val_data["timeline"]["story_id"]
-        assert reloaded["format"] == "football_breakdown"
+        assert reloaded["format"] == "pause_hook"

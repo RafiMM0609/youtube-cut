@@ -200,6 +200,29 @@ class TestStoryDirector:
         timeline = director.generate_timeline(pack)
 
         assert timeline.format == story_format
+        if story_format == StoryFormat.FOCUS_TRACK:
+            assert len(timeline.beats) == 1
+            assert all(beat.visual_kind == VisualKind.VIDEO_CLIP and not beat.narration for beat in timeline.beats)
+            assert timeline.beats[0].video_clip.original_audio_volume == 1.0
+            timeline.validate_source_footage(has_local_source_video=True)
+            assert timeline.token_usage.total_tokens == 0
+            return
+        if story_format == StoryFormat.TUNNEL_VISION:
+            assert len(timeline.beats) == 2
+            assert timeline.beats[0].visual_kind == VisualKind.VIDEO_CLIP
+            assert timeline.beats[0].video_clip is not None
+            assert timeline.beats[0].video_clip.tunnel_vision is not None
+            timeline.validate_source_footage(has_local_source_video=True)
+            assert timeline.token_usage.total_tokens == 0
+            return
+        if story_format == StoryFormat.PODCAST_EXPLAINER:
+            assert len(timeline.beats) == 1
+            assert timeline.beats[0].visual_kind == VisualKind.VIDEO_CLIP
+            assert timeline.beats[0].video_clip is not None
+            assert timeline.beats[0].video_clip.podcast_explainer is not None
+            timeline.validate_source_footage(has_local_source_video=True)
+            assert timeline.token_usage.total_tokens == 0
+            return
         assert len(timeline.beats) == 4
         assert [b.role for b in timeline.beats] == [
             BeatRole.HOOK,

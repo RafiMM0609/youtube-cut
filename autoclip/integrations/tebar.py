@@ -5,7 +5,9 @@ Provides client and workflow helpers to distribute rendered vertical video clips
 API Reference: https://docs.tebar.app
 """
 
+import json
 import os
+import time
 import uuid
 import mimetypes
 from pathlib import Path
@@ -367,3 +369,104 @@ class TebarClient:
             "media_id": media_id,
             "post": post_res,
         }
+
+    def get_post(self, post_id: str) -> Dict[str, Any]:
+        """Fetch the current state of a Tebar post.
+
+        GET /v1/posts/{post_id}
+        """
+        res = self._request("GET", f"/posts/{post_id}")
+        return res.get("data", res) if isinstance(res, dict) else {}
+
+    def publish_draft_batch(
+        self,
+        batch_dir: Path | str,
+        username: str,
+        platform: str = "tiktok",
+        poll_attempts: int = 6,
+        poll_interval: float = 4.0,
+        output_json: Optional[Path | str] = None,
+    ) -> List[Dict[str, Any]]:
+        """Upload all rendered story manifests in `batch_dir` as strict drafts and poll final status."""
+        base = Path(batch_dir)
+        if not base.is_dir():
+            raise FileNotFoundError(f"Batch directory not found: {base}")
+
+        clean_user = username.strip().lstrip("@").lower()
+        clean_platform = platform.strip().lower()
+        matches = [
+            acc
+            for acc in self.list_accounts()
+            if str(acc.get("platform", "")).lower() == clean_platform
+            and str(acc.get("username", "")).lstrip("@").lower() == clean_user
+            and str(acc.get("status", "")).lower() == "active"
+        ]
+        if len(matches) != 1:
+            raise TebarAPIError(
+                f"Expected exactly 1 active {clean_platform} account for '{username}', found {len(matches)}."
+            )
+        target_id = str(matches[0]["id"])
+
+        manifests = sorted(base.rglob("*_manifest.json"))
+        if not manifests:
+            raise FileNotFoundError(f"No *_manifest.json files found in {base}")
+
+        results: List[Dict[str, Any]] = []
+        for manifest_path in manifests:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            video_path = Path(manifest["video_path"])
+            if not video_path.is_file():
+                raise FileNotFoundError(f"Rendered video missing for manifest {manifest_path}: {video_path}")
+            caption = str(manifest.get("social_caption") or video_path.stem)
+
+            res = self.publish_clip(
+                file_path=video_path,
+                caption=caption,
+                target_account_ids=[target_id],
+                as_draft=True,
+            )
+            post = res.get("post", {})
+            targets = post.get("targets", [])
+            if not targets or not all(
+                (t.get("options") or {}).get("post_mode") == "draft" for t in targets
+            ):
+                raise TebarAPIError(
+                    f"Draft mode verification failed for {video_path.name}: targets={targets}"
+                )
+
+            post_id = str(post["id"])
+            status_resp = self.get_post(post_id)
+            results.append(
+                {
+                    "story_id": manifest.get("story_id") or video_path.stem,
+                    "file": str(video_path),
+                    "caption": caption,
+                    "target_account_id": target_id,
+                    "media_id": res.get("media_id"),
+                    "post_id": post_id,
+                    "status": status_resp.get("status", post.get("status")),
+                    "post_mode": [
+                        (t.get("options") or {}).get("post_mode")
+                        for t in status_resp.get("targets", targets)
+                    ],
+                    "error": status_resp.get("error"),
+                    "response": status_resp,
+                }
+            )
+
+        for _ in range(max(0, poll_attempts)):
+            if all(item.get("status") != "publishing" for item in results):
+                break
+            if poll_interval > 0:
+                time.sleep(poll_interval)
+            for item in results:
+                if item.get("status") == "publishing":
+                    st = self.get_post(str(item["post_id"]))
+                    item["status"] = st.get("status", item["status"])
+                    item["error"] = st.get("error")
+                    item["response"] = st
+
+        out_path = Path(output_json) if output_json else (base / "tebar_draft_results.json")
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(json.dumps(results, indent=2, ensure_ascii=False), encoding="utf-8")
+        return results

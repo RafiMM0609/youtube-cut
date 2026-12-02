@@ -31,12 +31,10 @@ gambaran proyek; cek `uv run autoclip <command> --help` jika flag berubah.
 
 | Preset | Pakai saat |
 | --- | --- |
-| `context` | Menjelaskan satu cuplikan asli sebagai bukti utama |
 | `pause_hook` | Buka dengan aksi, pause untuk pertanyaan, lalu lanjutkan footage dengan kartu konteks dan analisis bertumpuk |
-| `breakdown` | Membedah aksi dengan papan taktik atau freeze-frame |
-| `comparison` | Membandingkan statistik pemain atau tim |
-| `untold` | Menceritakan latar pertandingan atau klub |
-| `what_if` | Menyimulasikan skenario dari kejadian nyata |
+| `focus_track` | Highlight vertikal dengan zoom tracking, penanda pemain opsional, dan audio asli pertandingan |
+| `tunnel_vision` | Layar digelapkan kecuali senter/reticle yang mengunci penendang, freeze + Broadcast Kinetic Strip (Style A) + countdown, lalu full reveal dengan audio asli |
+| `podcast_explainer` | Klip podcast 9:16 audio asli dengan transisi harmonis Full-Screen Speaker ↔ Full-Screen Animasi HTML5/SVG (`swiss_minimal` default, tersedia juga `editorial_paper`, `dark_neon`, `midnight_emerald`; dukung `custom_svg` per topik, pacing ideal 4–7s/scene + jeda Full Speaker 3–4s) |
 
 ## Setup dan konfigurasi
 
@@ -102,6 +100,8 @@ sepanjang proses; jangan beralih ke publik ketika draft gagal.
 ```powershell
 uv run autoclip tebar accounts
 uv run autoclip tebar post "./output/BATCH_UNIK/FILE_KLIP.mp4" --target "ACCOUNT_ID_TIKTOK" --caption "English caption #Football" --draft
+# Atau untuk batch story yang sudah dirender (otomatis cocokkan akun, paksa draft, poll status akhir, simpan bukti JSON):
+uv run autoclip tebar draft-batch "./output/BATCH_UNIK" --account "USERNAME_TIKTOK"
 ```
 
 1. Cocokkan akun aktif, platform `tiktok`, dan username yang diminta user.
@@ -192,16 +192,20 @@ ffmpeg -hide_banner -v error -i "FILE_KLIP.mp4" -map 0:v -map 0:a -f null -
 
 ## Workflow Next-Gen Tanpa API Key (AI Agent sebagai Sutradara & Jurnalis)
 
-Selain alur clipping v1.0 (`analyze`/`clip`), repo ini mendukung arsitektur **Zero-API-Key Agent-Native** untuk pipeline storytelling vertikal 9:16 (`autoclip story`) dengan 4 beat (`hook`, `context`, `analysis`, `engagement`). AI Agent (Antigravity / T3 Code / Cursor / Claude Code) bertindak langsung sebagai Jurnalis & Sutradara—tanpa memerlukan `GEMINI_API_KEY` maupun `OPENAI_API_KEY`, dan memakai `edge-tts` gratis (`id-ID-ArdiNeural` / `id-ID-GadisNeural`) + SFX prosedural FFmpeg + template Pillow 1080×1920.
+Selain alur clipping v1.0 (`analyze`/`clip`), repo ini mendukung arsitektur **Zero-API-Key Agent-Native** untuk pipeline storytelling vertikal 9:16 (`autoclip story`) dengan 4 beat (`hook`, `context`, `analysis`, `engagement`). AI Agent (Antigravity / T3 Code / Cursor / Claude Code) bertindak langsung sebagai Jurnalis & Sutradara—tanpa memerlukan `GEMINI_API_KEY` maupun `OPENAI_API_KEY`, dan memakai `edge-tts` gratis (`id-ID-ArdiNeural`) + SFX prosedural FFmpeg + template Pillow 1080×1920.
 
 ### 1. Urutan 4 Langkah Zero-Key untuk AI Agent
 
 ```powershell
 # Step A (Opsional jika ada URL YouTube): ekstrak sinyal lokal ke FactPack (0 token LLM eksternal)
-uv run autoclip story prepare --url "YOUTUBE_URL" --format context --out "./output/BATCH/fact_pack.json"
+uv run autoclip story prepare --url "YOUTUBE_URL" --format pause_hook --out "./output/BATCH/fact_pack.json"
 
-# Step B: buat skeleton StoryTimeline 4 beat (0 token), lalu AI Agent mengedit story_script.json
-uv run autoclip story skeleton --format breakdown --club "Persija Jakarta" --out "./output/BATCH/story_script.json"
+# Step A2 (Helper inspeksi frame): buat overview cepat atau grid koordinat 5%/10% untuk tracking
+uv run autoclip story inspect "./output/BATCH/source.mp4" --overview --out "./output/BATCH/overview.jpg"
+uv run autoclip story inspect "./output/BATCH/source.mp4" --start 451.8 --end 455.5 --step 0.5 --grid 10 --out "./output/BATCH/grid.jpg"
+
+# Step B untuk pause_hook: buat skeleton 4 beat, lalu edit story_script.json
+uv run autoclip story skeleton --format pause_hook --club "Persija Jakarta" --out "./output/BATCH/story_script.json"
 # -> Edit story_script.json: isi narasi tajam Bahasa Indonesia (~75-95 kata total untuk ~30-38 detik),
 #    fakta terverifikasi (JANGAN mengarang skor/statistik!), serta visual spec kustom.
 
@@ -210,13 +214,31 @@ uv run autoclip story validate "./output/BATCH/story_script.json" --source-video
 
 # Step D: render lokal dengan Edge-TTS gratis (nonaktifkan auto-publish sebelum review)
 $env:AUTOCLIP_TEBAR_AUTO_PUBLISH = 'false'
-uv run autoclip story render "./output/BATCH/story_script.json" --source-video "./source.mp4" --tts edge --out "./output/BATCH"
+uv run autoclip story render "./output/BATCH/story_script.json" --source-video "./source.mp4" --tts edge --voice id-ID-ArdiNeural --out "./output/BATCH"
 ```
 
 Setelah render, verifikasi hasil sebelum upload ke Tebar `--draft`:
 - Jalankan `ffprobe` dan `ffmpeg -hide_banner -v error -i "VIDEO.mp4" -map 0:v -map 0:a -f null -`.
 - Buat contact sheet representatif via `TacticalBoardRenderer.generate_contact_sheet(video_path, output_path)` untuk mengecek visual papan taktik, kartu editorial, dan subtitle.
 - (Mode headless tanpa AI Agent tetap tersedia lewat `autoclip story generate` / `autoclip story run` yang otomatis fallback ke `rule_based` jika tidak ada API key.)
+
+Untuk `focus_track`, pakai `story skeleton --format focus_track` lalu isi rentang
+`video_clip` dari aksi yang utuh. Satu klip sudah cukup. Kosongkan narasi dan
+`pause_at` agar footage bergerak terus dengan suara pertandingan. Untuk kandidat
+otomatis dari YouTube, pakai `story generate --format focus_track --url "YOUTUBE_URL"`,
+cek rentangnya, lalu render.
+Renderer memperkirakan lokasi pemain dan bola dari footage, lalu melebar saat
+aksi menyebar atau deteksi meragukan. Untuk menetapkan lintasan kamera setelah
+memeriksa frame sumber, isi
+`video_clip.framing` dengan titik
+`{"time": 0, "x": 0.5, "y": 0.5, "zoom": 1.2}`. Waktu relatif terhadap awal
+klip dan harus berurutan mulai dari nol. Koordinat dinormalisasi 0–1 (kiri atas
+ke kanan bawah), dan zoom 1–3,15. Gunakan zoom lebih lebar saat pemain dan bola
+berjauhan.
+Untuk lingkaran dan nama sebelum aksi, isi `video_clip.player_focus` dengan
+nama pemain terverifikasi, waktu dan koordinat dari frame sumber. Lihat contoh
+di [README.md](README.md). Cek hasil render agar penanda mengikuti pemain tepat
+sebelum aksi dan bola tetap terlihat setelah penanda hilang.
 
 ### 2. Peta Koordinat Papan Taktik 2D (`0–100`) & Safe-Zone
 
@@ -231,13 +253,12 @@ Gunakan panduan ini saat menulis `tactical` (`TacticalSceneSpec`) di `story_scri
   - `editorial_card.headline`: maks **~85 karakter** (warning di >95 karakter); `tactical.headline`: maks **~60 karakter** (warning di >65 karakter).
 - **Pilihan suara gratis Edge-TTS Bahasa Indonesia:**
   - `id-ID-ArdiNeural` (pria tegas, default)
-  - `id-ID-GadisNeural` (wanita jurnalis)
 
 ### 3. Aturan Fact-Grounding & Upload Draft
 
 - **Jangan mengarang fakta**: dilarang mengarang skor pertandingan, menit gol, nama pemain, kartu merah, atau statistik klub/pemain yang tidak ada di sumber.
 - Jika user menyediakan catatan riset atau data statistik terverifikasi, teruskan melalui `--notes-file` atau `--stats-file` saat menjalankan `autoclip story prepare` / `generate` / `run`.
-- Semua preset story wajib punya minimal satu beat `video_clip` dari cuplikan asli yang relevan dan diizinkan. Isi `source_url` atau berikan `--source-video` lokal saat `validate` dan `render`. Cek `video_clip.start_time` dan `end_time` terhadap detik video sumber agar momennya utuh. Untuk `what_if`, gunakan cuplikan kejadian nyata yang mendasari simulasi. Validasi atau render gagal jika syarat cuplikan tidak terpenuhi.
+- Semua preset story wajib punya minimal satu beat `video_clip` dari cuplikan asli yang relevan dan diizinkan. Isi `source_url` atau berikan `--source-video` lokal saat `validate` dan `render`. Cek `video_clip.start_time` dan `end_time` terhadap detik video sumber agar momennya utuh. Validasi atau render gagal jika syarat cuplikan tidak terpenuhi.
 - Untuk `pause_hook`, pilih satu rentang aksi utuh pada beat `hook`. Isi `video_clip.pause_at` dalam detik relatif terhadap awal cuplikan, sebelum hasil aksi terlihat. Tulis satu pertanyaan pendek di `narration` dan teks layarnya di `video_clip.top_banner_text`. Durasi pause mengikuti suara narasi, lalu aksi dan suara asli lanjut dari titik potong.
 - Saat `pause_hook` diikuti konteks dan analisis editorial, kartu tampil di atas footage yang terus berjalan mulai dari `video_clip.end_time`. Sisakan footage setelah titik itu sepanjang durasi kedua narasi.
 - Untuk upload ke TikTok draft, gunakan aturan Tebar di atas (`--tebar --tebar-target "ACCOUNT_ID_TIKTOK" --tebar-draft` atau `autoclip tebar post ... --draft`). Jangan beralih ke mode publik jika draft gagal.

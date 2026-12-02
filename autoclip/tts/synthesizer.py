@@ -5,6 +5,7 @@ import concurrent.futures
 import logging
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 from typing import Optional
 
@@ -103,14 +104,41 @@ class VoiceOverSynthesizer:
         communicate = edge_tts.Communicate(text=text, voice=voice, rate=rate)
         await communicate.save(str(raw_mp3))
 
-    def _synthesize_edge(self, text: str, output_path: Path, voice: str, rate: str) -> None:
-        """Synthesizes speech using Microsoft Edge TTS."""
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            raw_mp3 = Path(tmp_dir) / "edge_raw.mp3"
-            _run_coro_sync(self._edge_save_async(text=text, raw_mp3=raw_mp3, voice=voice, rate=rate))
-            if not raw_mp3.exists() or raw_mp3.stat().st_size == 0:
-                raise RuntimeError("edge-tts produced an empty audio file.")
-            self._normalize_audio(raw_mp3, output_path)
+    def _synthesize_edge(
+        self,
+        text: str,
+        output_path: Path,
+        voice: str,
+        rate: str,
+        max_retries: int = 3,
+        retry_delay: float = 1.5,
+    ) -> None:
+        """Synthesizes speech using Microsoft Edge TTS with automatic retry on transient errors."""
+        last_exc: Optional[Exception] = None
+        for attempt in range(1, max(1, max_retries) + 1):
+            try:
+                with tempfile.TemporaryDirectory() as tmp_dir:
+                    raw_mp3 = Path(tmp_dir) / "edge_raw.mp3"
+                    _run_coro_sync(
+                        self._edge_save_async(text=text, raw_mp3=raw_mp3, voice=voice, rate=rate)
+                    )
+                    if not raw_mp3.exists() or raw_mp3.stat().st_size == 0:
+                        raise RuntimeError("edge-tts produced an empty audio file.")
+                    self._normalize_audio(raw_mp3, output_path)
+                    return
+            except Exception as exc:
+                last_exc = exc
+                if attempt < max_retries:
+                    logger.warning(
+                        "Edge-TTS attempt %d/%d failed (%s); retrying in %.1fs...",
+                        attempt,
+                        max_retries,
+                        exc,
+                        retry_delay * attempt,
+                    )
+                    time.sleep(retry_delay * attempt)
+        assert last_exc is not None
+        raise last_exc
 
     def _synthesize_openai(self, text: str, output_path: Path, voice: Optional[str]) -> None:
         """Synthesizes speech using OpenAI-compatible /audio/speech endpoint."""

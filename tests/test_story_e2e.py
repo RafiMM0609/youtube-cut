@@ -5,9 +5,11 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+from io import BytesIO
 from pathlib import Path
 
 import pytest
+from PIL import Image
 
 from autoclip.cli import main
 from autoclip.composer.timeline_composer import TimelineComposer
@@ -16,6 +18,7 @@ from autoclip.pipeline.story_orchestrator import StoryOrchestrator
 from autoclip.story.models import (
     BeatRole,
     EditorialCardSpec,
+    PlayerFocusSpec,
     SceneBeat,
     SfxCue,
     StoryFormat,
@@ -298,11 +301,11 @@ def test_e2e_presets_with_local_footage(
     assert result.format == story_format
 
 
-def test_cli_story_generate_and_run_json(
+def test_cli_focus_track_generate_and_render_json(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
     local_footage: Path,
 ) -> None:
-    """Verify `autoclip story generate --json` and `autoclip story run --json` via CLI main()."""
+    """Verify `autoclip story generate --json` and `autoclip story render --json` via CLI main()."""
     gen_json_path = tmp_path / "cli_script.json"
     monkeypatch.setattr(
         sys,
@@ -314,7 +317,7 @@ def test_cli_story_generate_and_run_json(
             "--topic",
             "Analisis Pressing Persija Jakarta",
             "--format",
-            "breakdown",
+            "focus_track",
             "--club",
             "Persija Jakarta",
             "--llm-provider",
@@ -327,9 +330,15 @@ def test_cli_story_generate_and_run_json(
     main()
     captured_gen = capsys.readouterr().out
     timeline = StoryTimeline.model_validate_json(captured_gen)
-    assert timeline.format == StoryFormat.FOOTBALL_BREAKDOWN
-    assert len(timeline.beats) == 4
+    assert timeline.format == StoryFormat.FOCUS_TRACK
+    assert len(timeline.beats) == 1
     assert gen_json_path.is_file()
+
+    timeline.beats[0].video_clip.end_time = 1.2
+    timeline.beats[0].video_clip.player_focus = PlayerFocusSpec(
+        name="Pemain Uji", start=0.2, end=0.7, x=0.30, y=0.50, end_x=0.70, end_y=0.50,
+    )
+    gen_json_path.write_text(timeline.model_dump_json(), encoding="utf-8")
 
     run_out_dir = tmp_path / "cli_run_out"
     monkeypatch.setattr(
@@ -338,21 +347,12 @@ def test_cli_story_generate_and_run_json(
         [
             "autoclip",
             "story",
-            "run",
-            "--topic",
-            "Simulasi Klasemen Liga 1",
-            "--format",
-            "what_if",
-            "--club",
-            "PSM Makassar",
-            "--llm-provider",
-            "rule_based",
+            "render",
+            str(gen_json_path),
             "--tts",
             "synthetic",
             "--source-video",
             str(local_footage),
-            "--target-dur",
-            "12",
             "--preset",
             "ultrafast",
             "--out",
@@ -363,5 +363,26 @@ def test_cli_story_generate_and_run_json(
     main()
     captured_run = capsys.readouterr().out
     render_result = StoryRenderResult.model_validate_json(captured_run)
-    _assert_valid_vertical_mp4(Path(render_result.video_path), min_duration=6.0)
-    assert render_result.format == StoryFormat.FOOTBALL_WHAT_IF
+    _assert_valid_vertical_mp4(Path(render_result.video_path), min_duration=1.15)
+    assert render_result.format == StoryFormat.FOCUS_TRACK
+    rendered = StoryTimeline.model_validate_json(Path(render_result.script_path).read_text(encoding="utf-8"))
+    assert [beat.end_time for beat in rendered.beats] == [1.2]
+    assert render_result.ass_path is None
+    assert rendered.beats[0].video_clip.player_focus.name == "Pemain Uji"
+
+    def ring_pixels(time: float, center_x: int) -> int:
+        result = subprocess.run(
+            ["ffmpeg", "-v", "error", "-ss", str(time), "-i", render_result.video_path,
+             "-frames:v", "1", "-threads", "1", "-c:v", "png", "-f", "image2pipe", "pipe:1"],
+            capture_output=True, check=True,
+        )
+        with Image.open(BytesIO(result.stdout)) as frame:
+            pixels = frame.convert("RGB").crop((center_x - 38, 922, center_x + 38, 998)).tobytes()
+            return sum(
+                r > 198 and 170 < g < 244 and 36 < b < 164
+                for r, g, b in zip(pixels[::3], pixels[1::3], pixels[2::3])
+            )
+
+    assert ring_pixels(0.3, 410) > 100
+    assert ring_pixels(0.6, 670) > 100
+    assert ring_pixels(0.8, 756) < 30

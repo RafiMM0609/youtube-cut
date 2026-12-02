@@ -75,10 +75,14 @@ class StoryOrchestrator:
                 preferred_lang=sub_lang,
                 extract_audio=enable_audio_analysis,
             )
+            focus_track = fmt == StoryFormat.FOCUS_TRACK
             candidates = self.scoring_engine.detect_highlights(
                 metadata=metadata,
-                target_count=4,
+                target_count=1 if focus_track else 4,
+                **({"min_duration": 5.0, "max_duration": 10.0} if focus_track else {}),
             )
+            if focus_track and not candidates:
+                raise ValueError("No highlight candidate found. Use a focus_track skeleton and edit its source range.")
 
         resolved_topic = topic.strip() if topic and topic.strip() else ""
         if not resolved_topic and metadata is not None:
@@ -159,6 +163,8 @@ class StoryOrchestrator:
             raise ValueError(f"Local source video file not found: {source_video_path}")
         if not (video_url or "").strip() and source_video_path is None:
             raise ValueError("Original footage is required. Pass --url or --source-video.")
+        if self.resolve_format(story_format) == StoryFormat.FOCUS_TRACK and not video_url:
+            raise ValueError("For a local focus_track source, set the clip range with story skeleton, then use story render.")
         timeline = self.generate_script(
             topic=topic,
             story_format=story_format,

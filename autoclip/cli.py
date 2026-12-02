@@ -17,6 +17,7 @@ from rich.panel import Panel
 from rich.progress import Progress, SpinnerColumn, TextColumn
 
 from autoclip import __version__
+from autoclip.composer.frame_inspector import build_contact_sheet
 from autoclip.core.config import get_settings
 from autoclip.core.models import ClipperConfig, AspectRatio, RenderMode
 from autoclip.director.agent_workflow import AgentStoryHelper
@@ -374,6 +375,45 @@ def cmd_tebar(args):
             console.print(f"[bold red]Post failed:[/bold red] {e}")
             sys.exit(1)
 
+    elif subcmd == "draft-batch":
+        try:
+            results = tebar.publish_draft_batch(
+                batch_dir=args.batch_dir,
+                username=args.account,
+                platform=args.platform,
+                poll_attempts=args.poll_attempts,
+                poll_interval=args.poll_interval,
+                output_json=args.out,
+            )
+        except Exception as e:
+            console.print(f"[bold red]Draft batch failed:[/bold red] {e}")
+            sys.exit(1)
+
+        if args.json:
+            slim = [{k: v for k, v in item.items() if k != "response"} for item in results]
+            print(json.dumps(slim, indent=2, ensure_ascii=False))
+            return
+
+        table = Table(title=f"Tebar Draft Batch (@{args.account.lstrip('@')})", show_lines=True)
+        table.add_column("Story ID", style="cyan")
+        table.add_column("Post ID", style="dim")
+        table.add_column("Mode", style="yellow")
+        table.add_column("Status", style="bold")
+        for item in results:
+            st = str(item.get("status", "unknown"))
+            st_fmt = f"[green]{st}[/green]" if st == "published" else f"[yellow]{st}[/yellow]"
+            if st == "failed":
+                st_fmt = f"[red]{st}[/red]"
+            table.add_row(
+                str(item.get("story_id", "-")),
+                str(item.get("post_id", "-")),
+                ",".join(str(m) for m in item.get("post_mode", [])),
+                st_fmt,
+            )
+        console.print(table)
+        saved_to = Path(args.out) if args.out else (Path(args.batch_dir) / "tebar_draft_results.json")
+        console.print(f"[dim]Evidence saved to:[/dim] [underline]{saved_to}[/underline]")
+
 
 def _load_story_inputs(args) -> tuple[Optional[str], Optional[dict]]:
     """Load optional --notes-file and --stats-file inputs for story generation."""
@@ -459,6 +499,42 @@ def _slugify(text: str) -> str:
     while "__" in cleaned:
         cleaned = cleaned.replace("__", "_")
     return cleaned[:40].strip("_")
+
+
+def cmd_story_inspect(args):
+    """Generates a fast seek-based contact sheet (with optional coordinate grid) for a video."""
+    try:
+        info = build_contact_sheet(
+            video_path=args.video,
+            output_path=args.out,
+            overview=args.overview,
+            start=args.start,
+            end=args.end,
+            step=args.step,
+            count=args.count,
+            cols=args.cols,
+            tile_width=args.tile_width,
+            grid_step_pct=args.grid,
+        )
+    except Exception as e:
+        console.print(f"[bold red]Inspect failed:[/bold red] {e}")
+        sys.exit(1)
+
+    if args.json:
+        print(json.dumps(info, indent=2, ensure_ascii=False))
+        return
+
+    grid_label = f"{info['grid_step_pct']}%" if info["grid_step_pct"] else "off"
+    console.print(
+        Panel(
+            f"[bold green]✓ Contact Sheet Generated[/bold green]\n"
+            f"[dim]Video:[/dim] {info['video_path']} ({info['duration']}s)\n"
+            f"[dim]Frames:[/dim] [cyan]{info['frame_count']}[/cyan] ({info['cols']}x{info['rows']} @ {info['tile_size'][0]}x{info['tile_size'][1]})"
+            f" | [dim]Grid:[/dim] {grid_label}\n"
+            f"[dim]Saved To:[/dim] [underline]{info['output_path']}[/underline]",
+            expand=False,
+        )
+    )
 
 
 def cmd_story_prepare(args):
@@ -902,25 +978,26 @@ def main():
     p_tb_post.add_argument("--draft", action="store_true", help="Save/upload post as draft (e.g. Creator Inbox draft on TikTok)")
     p_tb_post.set_defaults(func=cmd_tebar)
 
+    p_tb_draft_batch = tebar_sub.add_parser(
+        "draft-batch",
+        help="Upload all rendered *_manifest.json clips in a batch directory as strict drafts and poll final status",
+    )
+    p_tb_draft_batch.add_argument("batch_dir", help="Batch directory containing rendered *_manifest.json files")
+    p_tb_draft_batch.add_argument("--account", "-a", required=True, help="Target active account username (e.g. anton.fergie)")
+    p_tb_draft_batch.add_argument("--platform", default="tiktok", help="Target platform (default: tiktok)")
+    p_tb_draft_batch.add_argument("--poll-attempts", type=int, default=6, help="Status poll attempts for 'publishing' posts (default: 6)")
+    p_tb_draft_batch.add_argument("--poll-interval", type=float, default=4.0, help="Seconds between status polls (default: 4.0)")
+    p_tb_draft_batch.add_argument("--out", help="Optional output JSON path (default: <batch_dir>/tebar_draft_results.json)")
+    p_tb_draft_batch.add_argument("--json", action="store_true", help="Output raw JSON summary")
+    p_tb_draft_batch.set_defaults(func=cmd_tebar)
+
     # Story Command (Next-Gen AI Football Storytelling)
-    story_format_choices = [
-        "breakdown",
-        "context",
-        "comparison",
-        "untold",
-        "what_if",
-        "football_breakdown",
-        "context_behind_clip",
-        "pause_hook",
-        "football_comparison",
-        "untold_story",
-        "football_what_if",
-    ]
+    story_format_choices = ["pause_hook", "focus_track", "tunnel_vision", "podcast_explainer"]
     preset_choices = ["ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow"]
 
     def _add_story_generate_args(p: argparse.ArgumentParser) -> None:
         p.add_argument("--topic", help="Football story topic/headline (optional if --url is provided)")
-        p.add_argument("--format", choices=story_format_choices, default="breakdown", help="Storytelling format (default: breakdown)")
+        p.add_argument("--format", choices=story_format_choices, default="pause_hook", help="Storytelling format (default: pause_hook)")
         p.add_argument("--url", help="Optional YouTube URL for Context Behind the Clip / signal pre-filtering")
         p.add_argument("--club", help="Optional club focus (e.g. 'Persija Jakarta', 'PSM Makassar')")
         p.add_argument("--notes-file", help="Optional path to .txt/.md match notes")
@@ -956,7 +1033,7 @@ def main():
         help="Extract YouTube signals into a token-budgeted FactPack JSON (0 LLM calls)",
     )
     p_story_prepare.add_argument("--topic", help="Football story topic/headline (optional if --url is provided)")
-    p_story_prepare.add_argument("--format", choices=story_format_choices, default="breakdown", help="Storytelling format (default: breakdown)")
+    p_story_prepare.add_argument("--format", choices=story_format_choices, default="pause_hook", help="Storytelling format (default: pause_hook)")
     p_story_prepare.add_argument("--url", help="Optional YouTube URL for signal extraction")
     p_story_prepare.add_argument("--club", help="Optional club focus (e.g. 'Persija Jakarta')")
     p_story_prepare.add_argument("--notes-file", help="Optional path to .txt/.md match notes")
@@ -966,11 +1043,28 @@ def main():
     p_story_prepare.add_argument("--json", action="store_true", help="Output raw FactPack JSON")
     p_story_prepare.set_defaults(func=cmd_story_prepare)
 
+    p_story_inspect = story_sub.add_parser(
+        "inspect",
+        help="Generate a fast seek-based contact sheet (with optional coordinate grid) for a local video",
+    )
+    p_story_inspect.add_argument("video", help="Path to local video file (e.g. source.mp4)")
+    p_story_inspect.add_argument("--overview", action="store_true", help="Sample evenly across the whole video")
+    p_story_inspect.add_argument("--start", type=float, default=0.0, help="Start time in seconds (default: 0.0)")
+    p_story_inspect.add_argument("--end", type=float, default=None, help="End time in seconds (default: start + 6.0)")
+    p_story_inspect.add_argument("--step", type=float, default=0.5, help="Interval between frames in seconds (default: 0.5)")
+    p_story_inspect.add_argument("--count", type=int, default=None, help="Optional fixed number of frames to extract")
+    p_story_inspect.add_argument("--cols", type=int, default=None, help="Optional contact sheet column count")
+    p_story_inspect.add_argument("--tile-width", type=int, default=480, help="Width of each tile in pixels (default: 480)")
+    p_story_inspect.add_argument("--grid", type=int, choices=[0, 5, 10, 20], default=0, help="Draw percentage coordinate grid (0, 5, 10, or 20)")
+    p_story_inspect.add_argument("--out", required=True, help="Output JPEG path for the contact sheet")
+    p_story_inspect.add_argument("--json", action="store_true", help="Output raw metadata JSON")
+    p_story_inspect.set_defaults(func=cmd_story_inspect)
+
     p_story_skeleton = story_sub.add_parser(
         "skeleton",
         help="Generate a 0-token StoryTimeline JSON skeleton for AI agent editing",
     )
-    p_story_skeleton.add_argument("--format", choices=story_format_choices, default="breakdown", help="Storytelling format (default: breakdown)")
+    p_story_skeleton.add_argument("--format", choices=story_format_choices, default="pause_hook", help="Storytelling format (default: pause_hook)")
     p_story_skeleton.add_argument("--topic", default="Analisis Taktik Liga Indonesia", help="Story topic/headline")
     p_story_skeleton.add_argument("--club", help="Optional club focus (e.g. 'Persija Jakarta')")
     p_story_skeleton.add_argument("--url", help="Optional source YouTube URL")

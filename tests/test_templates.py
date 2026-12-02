@@ -214,8 +214,8 @@ def test_editorial_top_banner_overlay_rgba_transparency(tmp_path: Path) -> None:
         # Center of frame and bottom subtitle area must be fully transparent
         assert img.getpixel((540, 960))[3] == 0
         assert img.getpixel((540, 1600))[3] == 0
-        # Banner area at top should be opaque/semi-opaque
-        assert img.getpixel((540, 180))[3] > 0
+        # Top banner region should contain visible text pixels
+        assert img.crop((100, 110, 980, 340)).getbbox() is not None
 
 
 def test_stat_comparison_and_league_table(tmp_path: Path) -> None:

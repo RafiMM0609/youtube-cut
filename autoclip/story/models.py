@@ -1,8 +1,8 @@
 """Pydantic schemas for Next-Gen AI Football Storytelling timelines, templates, and token usage."""
 
 from enum import Enum
-from typing import Any, Dict, List, Optional
-from pydantic import BaseModel, Field
+from typing import Annotated, Any, Dict, List, Optional
+from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 
 class StoryFormat(str, Enum):
@@ -13,7 +13,16 @@ class StoryFormat(str, Enum):
     FOOTBALL_COMPARISON = "football_comparison"
     CONTEXT_BEHIND_CLIP = "context_behind_clip"
     PAUSE_HOOK = "pause_hook"
+    FOCUS_TRACK = "focus_track"
+    TUNNEL_VISION = "tunnel_vision"
+    PODCAST_EXPLAINER = "podcast_explainer"
     FOOTBALL_WHAT_IF = "football_what_if"
+
+    @classmethod
+    def _missing_(cls, value: object) -> "StoryFormat | None":
+        if value == "jj_mix":
+            return cls.FOCUS_TRACK
+        return None
 
 
 class BeatRole(str, Enum):
@@ -165,6 +174,151 @@ class EditorialCardSpec(BaseModel):
     background_image_path: Optional[str] = None
 
 
+class FramingKeyframe(BaseModel):
+    """Camera center in normalized source coordinates at a clip-relative time."""
+
+    time: float = Field(ge=0, allow_inf_nan=False)
+    x: float = Field(ge=0, le=1)
+    y: float = Field(ge=0, le=1)
+    zoom: float = Field(ge=1, le=3.15)
+
+
+class PlayerFocusSpec(BaseModel):
+    """Verified player label and ring position before the action."""
+
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=48)]
+    start: float = Field(ge=0, allow_inf_nan=False)
+    end: float = Field(gt=0, allow_inf_nan=False)
+    x: float = Field(ge=0, le=1)
+    y: float = Field(ge=0, le=1)
+    end_x: Optional[float] = Field(default=None, ge=0, le=1)
+    end_y: Optional[float] = Field(default=None, ge=0, le=1)
+
+    @model_validator(mode="after")
+    def validate_path(self) -> "PlayerFocusSpec":
+        if self.end - self.start < 1 / 30:
+            raise ValueError("Player focus needs at least one frame between start and end.")
+        if (self.end_x is None) != (self.end_y is None):
+            raise ValueError("Provide both end_x and end_y for a moving player focus.")
+        if any(char in self.name for char in "\r\n\t"):
+            raise ValueError("Player focus name must fit on a single line.")
+        return self
+
+
+class TunnelVisionPoint(BaseModel):
+    """Spotlight center in normalized source coordinates at a clip-relative time."""
+
+    time: float = Field(ge=0.0, allow_inf_nan=False)
+    x: float = Field(ge=0.0, le=1.0)
+    y: float = Field(ge=0.0, le=1.0)
+
+
+class TunnelVisionSpec(BaseModel):
+    """Broadcast Kinetic Strip + moving dark spotlight keyhole spec for tunnel_vision."""
+
+    track_kicker: str = "TUNNEL VISION • SUDUT PANDANG PEMAIN"
+    freeze_kicker: str = "PANDANGAN TERBATAS"
+    freeze_line1: str = "CUMA LIHAT BOLA,"
+    freeze_highlight: str = "TEMBAK ATAU UMPAN?"
+    freeze_subline: str = "Pilih sebelum layar dibuka!"
+    reveal_kicker: str = "FULL REVEAL"
+    reveal_line1: str = "TANPA RAGU,"
+    reveal_highlight: str = "LANGSUNG TEMBAK!"
+    reveal_subline: str = "Kamu berani ambil risiko ini?"
+    reveal_vo_delay: float = Field(default=4.5, ge=0.0, le=20.0)
+    inner_radius: int = Field(default=122, ge=60, le=260)
+    outer_radius: int = Field(default=210, ge=100, le=380)
+    accent_color: str = "#FACC15"
+    points: List[TunnelVisionPoint] = Field(default_factory=list, max_length=24)
+
+
+class PodcastSubtitleCue(BaseModel):
+    """Clip-relative subtitle cue for podcast_explainer."""
+
+    start: float = Field(ge=0.0, allow_inf_nan=False)
+    end: float = Field(gt=0.0, allow_inf_nan=False)
+    text: str
+
+
+class PodcastStepItem(BaseModel):
+    """Single step card in a `process_flow` explainer scene."""
+
+    appear_at: float = Field(default=0.1, ge=0.0)
+    title: str
+    description: str = ""
+    highlight: bool = False
+
+
+class PodcastChartBar(BaseModel):
+    """Animated comparison bar in an `animated_chart` explainer scene."""
+
+    label: str
+    caption: str
+    appear_at: float = Field(default=1.5, ge=0.0)
+    color: str = Field(default="teal", description="'teal' or 'vermilion'")
+
+
+class PodcastBulletItem(BaseModel):
+    """Single vector-badged bullet in a `takeaway_card` explainer scene."""
+
+    appear_at: float = Field(default=0.6, ge=0.0)
+    kind: str = Field(default="check", description="'check' or 'x'")
+    title: str
+    description: str = ""
+
+
+class PodcastExplainerScene(BaseModel):
+    """Full-screen visual explanation window synced to speaker audio."""
+
+    start: float = Field(ge=0.0, allow_inf_nan=False)
+    end: float = Field(gt=0.0, allow_inf_nan=False)
+    kind: str = Field(
+        default="process_flow",
+        description="'process_flow', 'animated_chart', 'takeaway_card', 'myth_vs_fact', or 'custom_svg'",
+    )
+    kicker: str = "EXPLAINER"
+    title_lines: List[str] = Field(default_factory=list)
+    steps: List[PodcastStepItem] = Field(default_factory=list)
+    curve_label: Optional[str] = None
+    curve_tag: Optional[str] = None
+    bars_label: Optional[str] = None
+    bars: List[PodcastChartBar] = Field(default_factory=list)
+    hero_kicker: Optional[str] = None
+    hero_lines: List[str] = Field(default_factory=list)
+    bullets: List[PodcastBulletItem] = Field(default_factory=list)
+    svg_markup: Optional[str] = Field(
+        default=None,
+        description="Optional custom animated SVG illustration markup rendered via HTML5/SVG engine.",
+    )
+    footer_pills: List[PodcastStepItem] = Field(
+        default_factory=list,
+        description="Optional concise kinetic footer pills (max 2) below a custom_svg illustration.",
+    )
+    html_path: Optional[str] = Field(
+        default=None,
+        description="Optional path to a custom self-contained HTML animation file exposing window.__setTime(t).",
+    )
+
+
+class PodcastExplainerSpec(BaseModel):
+    """Full-screen cutaway podcast explainer spec (Full Speaker <-> Full Animated Canvas)."""
+
+    theme: str = Field(
+        default="swiss_minimal",
+        description="Color theme: 'swiss_minimal', 'editorial_paper', 'dark_neon', or 'midnight_emerald'.",
+    )
+    hook_kicker: str = "PODCAST EXPLAINER"
+    hook_lines: List[str] = Field(default_factory=list)
+    hook_end: float = Field(default=6.0, ge=0.0)
+    transition_duration: float = Field(default=0.45, ge=0.15, le=1.5)
+    speaker_crop_w: float = Field(default=0.52, gt=0.1, le=1.0)
+    speaker_crop_h: float = Field(default=0.60, gt=0.1, le=1.0)
+    speaker_crop_x: float = Field(default=0.24, ge=0.0, le=0.9)
+    speaker_crop_y: float = Field(default=0.0, ge=0.0, le=0.9)
+    scenes: List[PodcastExplainerScene] = Field(default_factory=list, max_length=12)
+    subtitles: List[PodcastSubtitleCue] = Field(default_factory=list)
+
+
 class VideoClipSpec(BaseModel):
     """Specification for slicing a licensed/allowed clip segment with audio ducking."""
 
@@ -179,6 +333,10 @@ class VideoClipSpec(BaseModel):
     )
     top_banner_text: Optional[str] = None
     pause_at: Optional[float] = Field(default=None, ge=1 / 30, description="Seconds into the clip before holding for narration.")
+    framing: List[FramingKeyframe] = Field(default_factory=list, max_length=12)
+    player_focus: Optional[PlayerFocusSpec] = Field(default=None)
+    tunnel_vision: Optional[TunnelVisionSpec] = Field(default=None)
+    podcast_explainer: Optional[PodcastExplainerSpec] = Field(default=None)
 
 
 class SceneBeat(BaseModel):
@@ -192,7 +350,7 @@ class SceneBeat(BaseModel):
         description="Voice-over script spoken during this beat (empty string if source clip speaks alone)",
     )
     on_screen_text: str = Field(..., description="Short high-impact text displayed on screen")
-    target_duration: float = Field(default=6.0, gt=0.5, le=40.0)
+    target_duration: float = Field(default=6.0, gt=0.5, le=180.0)
     actual_duration: Optional[float] = None
     start_time: float = 0.0
     end_time: float = 0.0
@@ -273,6 +431,22 @@ class StoryTimeline(BaseModel):
     total_duration: float = 0.0
     token_usage: TokenUsageReport = Field(default_factory=TokenUsageReport)
 
+    @model_validator(mode="before")
+    @classmethod
+    def restore_legacy_match_audio(cls, data: Any) -> Any:
+        if not isinstance(data, dict) or data.get("format") != "jj_mix":
+            return data
+        beats = data.get("beats")
+        if not isinstance(beats, list):
+            return data
+        converted = []
+        for beat in beats:
+            clip = beat.get("video_clip") if isinstance(beat, dict) else None
+            if isinstance(clip, dict) and clip.get("original_audio_volume") == 0.12:
+                beat = {**beat, "video_clip": {**clip, "original_audio_volume": 1.0}}
+            converted.append(beat)
+        return {**data, "beats": converted}
+
     def validate_source_footage(self, has_local_source_video: bool = False) -> None:
         """Check that the script includes a playable evidence clip before rendering."""
         clips = [beat for beat in self.beats if beat.visual_kind == VisualKind.VIDEO_CLIP]
@@ -280,6 +454,11 @@ class StoryTimeline(BaseModel):
             raise ValueError("Every story preset requires at least one video_clip beat with original footage.")
         if not has_local_source_video and not (self.source_url or "").strip():
             raise ValueError("Original footage is required. Set source_url or pass --source-video.")
+        if self.format == StoryFormat.FOCUS_TRACK:
+            if len(clips) != len(self.beats):
+                raise ValueError("focus_track requires video_clip beats throughout.")
+            if any(b.narration.strip() or (b.video_clip and b.video_clip.pause_at is not None) for b in clips):
+                raise ValueError("focus_track uses continuous match footage. Leave narration and pause_at empty.")
         if self.format == StoryFormat.PAUSE_HOOK:
             opening = self.beats[0]
             if (
@@ -289,10 +468,64 @@ class StoryTimeline(BaseModel):
                 or opening.video_clip.pause_at is None
             ):
                 raise ValueError("pause_hook requires a video_clip opening with pause_at.")
+        if self.format == StoryFormat.TUNNEL_VISION:
+            opening = self.beats[0]
+            if (
+                opening.role != BeatRole.HOOK
+                or opening.visual_kind != VisualKind.VIDEO_CLIP
+                or opening.video_clip is None
+                or opening.video_clip.pause_at is None
+                or opening.video_clip.tunnel_vision is None
+            ):
+                raise ValueError("tunnel_vision requires a video_clip opening with pause_at and tunnel_vision spec.")
+            tv_points = opening.video_clip.tunnel_vision.points
+            if tv_points:
+                tv_times = [pt.time for pt in tv_points]
+                if (
+                    tv_times[0] != 0
+                    or tv_times[-1] > opening.video_clip.pause_at + 0.05
+                    or any(a >= b for a, b in zip(tv_times, tv_times[1:]))
+                ):
+                    raise ValueError(
+                        "tunnel_vision points must start at time=0 and increase strictly up to pause_at."
+                    )
+        if self.format == StoryFormat.PODCAST_EXPLAINER:
+            opening = self.beats[0]
+            if (
+                opening.role != BeatRole.HOOK
+                or opening.visual_kind != VisualKind.VIDEO_CLIP
+                or opening.video_clip is None
+                or opening.video_clip.podcast_explainer is None
+            ):
+                raise ValueError("podcast_explainer requires a video_clip opening with podcast_explainer spec.")
+            pe = opening.video_clip.podcast_explainer
+            if not pe.scenes:
+                raise ValueError("podcast_explainer requires at least one visual explainer scene.")
+            clip_len = opening.video_clip.end_time - opening.video_clip.start_time
+            prev_end = -1.0
+            for scene in pe.scenes:
+                if scene.end <= scene.start or scene.start < prev_end - 1e-6 or scene.start >= clip_len:
+                    raise ValueError(
+                        "podcast_explainer scenes must be non-overlapping, ordered, and start within the clip duration."
+                    )
+                prev_end = scene.end
         for beat in clips:
             clip = beat.video_clip
             if clip is None or clip.end_time <= clip.start_time:
                 raise ValueError(f"Beat '{beat.beat_id}' needs video_clip start_time and end_time in source seconds (end > start).")
+            times = [point.time for point in clip.framing]
+            if times and (
+                self.format != StoryFormat.FOCUS_TRACK
+                or times[0] != 0
+                or times[-1] > clip.end_time - clip.start_time + 1e-8
+                or any(a >= b for a, b in zip(times, times[1:]))
+            ):
+                raise ValueError(f"Beat '{beat.beat_id}' needs focus_track framing times increasing from 0 within the clip.")
+            if clip.player_focus and (
+                self.format != StoryFormat.FOCUS_TRACK
+                or clip.player_focus.end > clip.end_time - clip.start_time + 1e-8
+            ):
+                raise ValueError(f"Beat '{beat.beat_id}' needs focus_track player focus times within the clip.")
             if clip.pause_at is not None:
                 if round(clip.pause_at * 30) >= round((clip.end_time - clip.start_time) * 30):
                     raise ValueError(f"Beat '{beat.beat_id}' needs footage after pause_at.")

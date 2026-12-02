@@ -10,6 +10,11 @@ from typing import List, Optional
 
 from PIL import Image
 
+from autoclip.composer.football_framing import camera_path
+from autoclip.composer.focus_track import framing_filter
+from autoclip.composer.podcast_explainer import render_podcast_explainer_story
+from autoclip.composer.tunnel_vision import render_tunnel_vision_story
+from autoclip.composer.player_focus import build_player_focus
 from autoclip.composer.story_subtitles import StorySubtitleGenerator
 from autoclip.core.config import get_settings
 from autoclip.processor.ffmpeg_builder import FFmpegBuilder
@@ -34,13 +39,13 @@ from autoclip.tts.synthesizer import VoiceOverSynthesizer
 
 logger = logging.getLogger(__name__)
 
-_REFRAME_FOOTAGE = (
+_FOOTAGE_BACKGROUND = (
     "[0:v]scale=1080:1920:force_original_aspect_ratio=increase,"
     "crop=1080:1920,boxblur=25:5,eq=brightness=-0.12,"
     f"drawbox=x=0:y=0:w=iw:h=ih:color=0x{STORY_PAPER[1:]}@0.16:t=fill[bg];"
-    "[0:v]scale=1080:-2[fg];"
-    "[bg][fg]overlay=(W-w)/2:(H-h)/2[reframed];"
 )
+_FOOTAGE_OVERLAY = "[bg][fg]overlay=(W-w)/2:(H-h)/2[reframed];"
+_REFRAME_FOOTAGE = _FOOTAGE_BACKGROUND + "[0:v]scale=1080:-2[fg];" + _FOOTAGE_OVERLAY
 
 
 class TimelineComposer:
@@ -114,6 +119,8 @@ class TimelineComposer:
             dur = max(0.5, float(beat.actual_duration or beat.target_duration))
             if beat.visual_kind == VisualKind.VIDEO_CLIP and beat.video_clip is not None:
                 dur = max(dur, beat.video_clip.end_time - beat.video_clip.start_time)
+                if timeline.format == StoryFormat.FOCUS_TRACK:
+                    dur = beat.video_clip.end_time - beat.video_clip.start_time
                 if beat.video_clip.pause_at is not None:
                     vo_duration = self._probe_duration(Path(beat.audio_path)) if beat.audio_path else 0.0
                     if vo_duration <= 0:
@@ -443,15 +450,18 @@ class TimelineComposer:
             raise ValueError(f"Original footage for beat '{beat.beat_id}' does not cover the requested source range.")
         slice_dur = min(duration, req_dur, src_dur - seek_start)
 
-        banner_png = work_dir / f"banner_{idx:02d}.png"
-        EditorialCardRenderer.render_top_banner_overlay(
-            headline=beat.video_clip.top_banner_text or beat.on_screen_text,
-            output_path=banner_png,
-        )
-
         pause_at = beat.video_clip.pause_at
         hold = max(0.0, duration - req_dur) if pause_at is not None else 0.0
-        overlay_video = "[reframed][1:v]overlay=0:0[with_banner];"
+        banner_inputs = []
+        overlay_video = "[reframed]null[with_banner];"
+        if timeline.format != StoryFormat.FOCUS_TRACK:
+            banner_png = work_dir / f"banner_{idx:02d}.png"
+            EditorialCardRenderer.render_top_banner_overlay(
+                headline=beat.video_clip.top_banner_text or beat.on_screen_text,
+                output_path=banner_png,
+            )
+            banner_inputs = ["-i", str(banner_png)]
+            overlay_video = "[reframed][1:v]overlay=0:0[with_banner];"
         if pause_at is not None:
             cut_frames = round(pause_at * 30)
             hold_frames = round(hold * 30)
@@ -465,11 +475,30 @@ class TimelineComposer:
                 f"*lt(t,{(cut_frames + hold_frames) / 30:.6f})'[with_banner];"
             )
         pad_dur = max(0.0, duration - slice_dur - hold) + 0.5
+        reframe = _REFRAME_FOOTAGE
+        focus_filter = ""
+        if timeline.format == StoryFormat.FOCUS_TRACK:
+            focus = beat.video_clip.player_focus
+            points = camera_path(clip_src, seek_start, slice_dur, beat.video_clip.framing, focus=focus)
+            foreground = "[0:v]"
+            if focus is not None:
+                banner_inputs, focus_filter = build_player_focus(focus, work_dir, idx)
+                foreground = "[focused]"
+            if any(point.zoom > 1.001 for point in points):
+                reframe = _FOOTAGE_BACKGROUND + f"{foreground}{framing_filter(points)}[fg];" + _FOOTAGE_OVERLAY
+            elif focus is not None:
+                reframe = _FOOTAGE_BACKGROUND + f"{foreground}scale=1080:-2[fg];" + _FOOTAGE_OVERLAY
         filter_complex = (
-            _REFRAME_FOOTAGE + overlay_video +
+            focus_filter + reframe + overlay_video +
             f"[with_banner]fps=30,tpad=stop_mode=clone:stop_duration={pad_dur:.3f},"
             f"trim=duration={duration:.3f},setpts=PTS-STARTPTS,setsar=1,format=yuv420p[v_out]"
         )
+        filter_args = ["-filter_complex", filter_complex]
+        if reframe != _REFRAME_FOOTAGE:
+            # Per-clip camera expressions can exceed the Windows argument limit.
+            filter_path = work_dir / f"reframe_{idx:02d}.ffgraph"
+            filter_path.write_text(filter_complex, encoding="ascii")
+            filter_args = ["-filter_complex_script", str(filter_path)]
 
         cmd = [
             "ffmpeg",
@@ -483,10 +512,8 @@ class TimelineComposer:
             f"{slice_dur:.3f}",
             "-i",
             str(clip_src),
-            "-i",
-            str(banner_png),
-            "-filter_complex",
-            filter_complex,
+            *banner_inputs,
+            *filter_args,
             "-map",
             "[v_out]",
             "-r",
@@ -728,8 +755,52 @@ class TimelineComposer:
         work_dir.mkdir(parents=True, exist_ok=True)
 
         try:
+            if timeline.format == StoryFormat.TUNNEL_VISION:
+                resolved_src = src_video
+                if resolved_src is None:
+                    opening_clip = timeline.beats[0].video_clip
+                    assert opening_clip is not None
+                    resolved_src = self._download_clip_segment(
+                        source_url=timeline.source_url or "",
+                        start_time=opening_clip.start_time,
+                        end_time=opening_clip.end_time,
+                        work_dir=work_dir,
+                    )
+                return render_tunnel_vision_story(
+                    timeline=timeline,
+                    source_video=resolved_src,
+                    work_dir=work_dir,
+                    output_dir=out_dir,
+                    tts_synthesizer=tts_synthesizer,
+                    preset=preset,
+                    enable_subtitles=enable_subtitles,
+                )
+
+            if timeline.format == StoryFormat.PODCAST_EXPLAINER:
+                resolved_src = src_video
+                if resolved_src is None:
+                    opening_clip = timeline.beats[0].video_clip
+                    assert opening_clip is not None
+                    resolved_src = self._download_clip_segment(
+                        source_url=timeline.source_url or "",
+                        start_time=opening_clip.start_time,
+                        end_time=opening_clip.end_time,
+                        work_dir=work_dir,
+                    )
+                return render_podcast_explainer_story(
+                    timeline=timeline,
+                    source_video=resolved_src,
+                    work_dir=work_dir,
+                    output_dir=out_dir,
+                    preset=preset,
+                    enable_subtitles=enable_subtitles,
+                    enable_loudnorm=enable_loudnorm,
+                )
+
             # 1. Audio-driven VO synthesis & beat timing
-            if tts_synthesizer is not None or self._needs_audio_synthesis(timeline):
+            if timeline.format != StoryFormat.FOCUS_TRACK and (
+                tts_synthesizer is not None or self._needs_audio_synthesis(timeline)
+            ):
                 synthesizer = tts_synthesizer or VoiceOverSynthesizer()
                 synthesizer.populate_timeline_audio(timeline, work_dir / "vo")
             self._recompute_timings(timeline)
@@ -743,7 +814,9 @@ class TimelineComposer:
                 and self._can_stack_editorial(timeline.beats[1], timeline.beats[2])
             )
             for idx, beat in enumerate(timeline.beats, start=1):
-                dur = max(0.5, float(beat.actual_duration or beat.target_duration))
+                dur = float(beat.actual_duration or beat.target_duration)
+                if timeline.format != StoryFormat.FOCUS_TRACK:
+                    dur = max(0.5, dur)
                 raw_vis_mp4 = work_dir / f"vis_{idx:02d}.mp4"
                 seg_mp4 = work_dir / f"seg_{idx:02d}.mp4"
                 clip_audio_path: Optional[Path] = None
@@ -822,13 +895,13 @@ class TimelineComposer:
                     )
 
                 sfx_path: Optional[Path] = None
-                if beat.sfx != SfxCue.NONE:
+                if timeline.format != StoryFormat.FOCUS_TRACK and beat.sfx != SfxCue.NONE:
                     sfx_path = ProceduralSfxGenerator.generate_sfx(
                         beat.sfx,
                         work_dir / f"sfx_{idx:02d}.wav",
                     )
 
-                vo_path = Path(beat.audio_path) if beat.audio_path else None
+                vo_path = Path(beat.audio_path) if beat.audio_path and timeline.format != StoryFormat.FOCUS_TRACK else None
                 self._mux_beat_segment(
                     raw_vis_mp4=raw_vis_mp4,
                     seg_mp4=seg_mp4,
@@ -848,7 +921,7 @@ class TimelineComposer:
 
             # 3. Generate ASS subtitles
             ass_path: Optional[Path] = None
-            if enable_subtitles:
+            if enable_subtitles and timeline.format != StoryFormat.FOCUS_TRACK:
                 ass_path = out_dir / f"{timeline.story_id}.ass"
                 StorySubtitleGenerator.generate_story_ass(timeline, ass_path)
 
@@ -873,8 +946,11 @@ class TimelineComposer:
 
             a_out_pad = "[a_cat]"
             if enable_loudnorm:
-                filter_steps.append("[a_cat]loudnorm=I=-16:TP=-1.5:LRA=11[a_norm]")
+                filter_steps.append(f"{a_out_pad}loudnorm=I=-16:TP=-1.5:LRA=11[a_norm]")
                 a_out_pad = "[a_norm]"
+            if timeline.format == StoryFormat.FOCUS_TRACK:
+                filter_steps.append(f"{a_out_pad}atrim=end={timeline.total_duration:.3f}[a_focus]")
+                a_out_pad = "[a_focus]"
 
             master_cmd.extend([
                 "-filter_complex",
