@@ -34,7 +34,7 @@ gambaran proyek; cek `uv run autoclip <command> --help` jika flag berubah.
 | `pause_hook` | Buka dengan aksi, pause untuk pertanyaan, lalu lanjutkan footage dengan kartu konteks dan analisis bertumpuk |
 | `focus_track` | Highlight vertikal dengan zoom tracking, penanda pemain opsional, dan audio asli pertandingan |
 | `tunnel_vision` | Layar digelapkan kecuali senter/reticle yang mengunci penendang, freeze + Broadcast Kinetic Strip (Style A) + countdown, lalu full reveal dengan audio asli |
-| `podcast_explainer` | Klip podcast 9:16 audio asli dengan transisi harmonis Full-Screen Speaker ↔ Full-Screen Animasi HTML5/SVG (`swiss_minimal` default, tersedia juga `editorial_paper`, `dark_neon`, `midnight_emerald`; dukung `custom_svg` per topik, pacing ideal 4–7s/scene + jeda Full Speaker 3–4s) |
+| `podcast_explainer` | Klip podcast 9:16 audio asli dengan transisi harmonis Full-Screen Speaker ↔ Full-Screen Animasi HTML5/SVG (`swiss_minimal` default, tersedia juga `editorial_paper`, `dark_neon`, `midnight_emerald`; dukung `custom_svg` per topik, pacing ideal 4–7s/scene + jeda Full Speaker 3–4s + masuk `+0,3–0,5s` setelah kalimat mulai) |
 
 ## Setup dan konfigurasi
 

@@ -251,6 +251,7 @@ class AgentStoryHelper:
             clip = timeline.beats[0].video_clip
             if clip is not None and clip.podcast_explainer is not None:
                 scenes = sorted(clip.podcast_explainer.scenes, key=lambda s: s.start)
+                subs = clip.podcast_explainer.subtitles
                 for idx, sc in enumerate(scenes):
                     sc_dur = sc.end - sc.start
                     if sc_dur > 8.5:
@@ -265,6 +266,15 @@ class AgentStoryHelper:
                                 f"Gap before podcast_explainer scene '{sc.kicker}' is {gap:.1f}s (<2.0s); "
                                 "leave 3-4s of Full Speaker between animation cutaways for natural pacing."
                             )
+                    # Lead-in check: let speaker say 2-3 opening words (+0.3s to +0.5s) before canvas slides in
+                    for sub in subs:
+                        delta = sc.start - sub.start
+                        if -0.4 <= delta < 0.25:
+                            warnings.append(
+                                f"podcast_explainer scene '{sc.kicker}' starts at {sc.start:.2f}s (only {delta:+.2f}s from subtitle at {sub.start:.2f}s); "
+                                "delay scene.start by +0.3s to +0.5s after the sentence begins so the speaker delivers 2-3 opening words first."
+                            )
+                            break
 
         # Beat count & VO duration warnings
         if timeline.format not in (

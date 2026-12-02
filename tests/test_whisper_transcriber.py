@@ -41,6 +41,7 @@ def test_transcribe_media_slice_and_outputs(tmp_path: Path) -> None:
 
     with (
         patch("autoclip.extractors.whisper_transcriber._extract_audio_slice") as mock_slice,
+        patch("autoclip.extractors.whisper_transcriber._load_pcm16_wav_float32", return_value=b"fake"),
         patch("autoclip.extractors.whisper_transcriber._load_whisper_model", return_value=DummyModel()),
     ):
         mock_slice.side_effect = lambda src, wav, start=None, end=None: wav

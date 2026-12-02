@@ -10,8 +10,11 @@ from __future__ import annotations
 import json
 import subprocess
 import tempfile
+import wave
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+
+import numpy as np
 
 
 def _fmt_srt_time(seconds: float) -> str:
@@ -46,6 +49,15 @@ def _extract_audio_slice(
     ])
     subprocess.run(cmd, check=True)
     return wav_path
+
+
+def _load_pcm16_wav_float32(wav_path: Path) -> np.ndarray:
+    """Read 16kHz mono PCM16 WAV into a float32 array in [-1, 1] without PyAV."""
+    with wave.open(str(wav_path), "rb") as wf:
+        raw = wf.readframes(wf.getnframes())
+    if not raw:
+        return np.zeros(0, dtype=np.float32)
+    return np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
 
 
 def _load_whisper_model(model_size: str, device: str, compute_type: str):
@@ -83,10 +95,11 @@ def transcribe_media(
     with tempfile.TemporaryDirectory(prefix="autoclip_whisper_") as tmp:
         wav_path = Path(tmp) / "slice_16k.wav"
         _extract_audio_slice(src, wav_path, start=start, end=end)
+        audio_arr = _load_pcm16_wav_float32(wav_path)
 
         model = _load_whisper_model(model_size=model_size, device=device, compute_type=compute_type)
         raw_segments, info = model.transcribe(
-            str(wav_path),
+            audio_arr,
             language=language or None,
             vad_filter=True,
             word_timestamps=word_timestamps,
